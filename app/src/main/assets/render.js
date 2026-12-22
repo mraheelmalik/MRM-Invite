@@ -27,13 +27,18 @@ function chromaKey(im, id, color, tolerance){
   return c;
 }
 
-const fontOf = L => `${L.italic ? "italic " : ""}${L.bold ? "bold " : ""}${L.size}px ${L.font}`;
+// Bundled Noto fonts, with the phone's own fonts as a fallback.
+const FONT_STACKS = {nastaliq:'"MRM Nastaliq", "Noto Nastaliq Urdu", serif', naskh:'"MRM Naskh", "Noto Naskh Arabic", serif', kufi:'"MRM Kufi", "Noto Kufi Arabic", sans-serif'};
+const fontOf = L => `${L.italic ? "italic " : ""}${L.bold ? "bold " : ""}${L.size}px ${FONT_STACKS[L.font] || L.font}`;
+const lineHeight = L => L.size * (L.font === "nastaliq" ? 2.1 : L.font === "naskh" ? 1.7 : 1.35);
+// A line reads right to left if its first letter belongs to a right-to-left script.
+const isRtl = s => /^[^\p{L}]*[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}]/u.test(s);
 const measure = document.createElement("canvas").getContext("2d");
 function box(L){
   if (L.type !== "text") return [L.w, L.h];
   measure.font = fontOf(L);
   const lines = L.text.split("\n");
-  return [Math.max(20, ...lines.map(s => measure.measureText(s).width)), lines.length * L.size * 1.3];
+  return [Math.max(20, ...lines.map(s => measure.measureText(s).width)), lines.length * lineHeight(L)];
 }
 
 function shapePath(g, shape, w, h){
@@ -107,22 +112,33 @@ function pose(L, T){
   return m;
 }
 
+// Whole lines are drawn so the browser shapes and orders every script correctly.
+// Text Progress reveals them with a moving window, from the side where reading starts.
 function drawText(g, L, m){
   g.font = fontOf(L); g.textAlign = "left"; g.textBaseline = "middle";
-  const lines = L.text.split("\n"), lh = L.size * 1.3, [w, h] = box(L), total = Array.from(L.text.replace(/\n/g, "")).length;
-  const first = Math.round(m.from * total), last = Math.round(m.to * total);
+  const lines = L.text.split("\n"), lh = lineHeight(L), [w, h] = box(L), total = Array.from(L.text.replace(/\n/g, "")).length;
+  const first = m.from * total, last = m.to * total;
   g.fillStyle = paint(g, L.fill, L.color, L.color2, L.angle, w, h);
   let seen = 0;
   lines.forEach((line, i) => {
-    const chars = Array.from(line);
-    const a = clamp(first - seen, 0, chars.length), b = clamp(last - seen, 0, chars.length);
-    seen += chars.length;
+    const length = Array.from(line).length;
+    const a = clamp((first - seen) / (length || 1), 0, 1), b = clamp((last - seen) / (length || 1), 0, 1);
+    seen += length;
     if (b <= a) return;
-    // Words are never split into letters, so joined scripts such as Urdu stay joined.
-    const head = chars.slice(0, a).join(""), part = chars.slice(a, b).join("");
-    const x = -g.measureText(line).width / 2 + g.measureText(head).width, y = (i - (lines.length - 1) / 2) * lh;
-    if (L.stroke) g.strokeText(part, x, y);
-    if (L.fill !== "none") g.fillText(part, x, y);
+    const rtl = isRtl(line);
+    g.direction = rtl ? "rtl" : "ltr";
+    g.textAlign = "left";
+    const width = g.measureText(line).width, y = (i - (lines.length - 1) / 2) * lh;
+    const x = L.align === "left" ? -w / 2 : L.align === "right" ? w / 2 - width : -width / 2;
+    g.save();
+    if (a > 0 || b < 1) {
+      const pad = L.size, from = rtl ? 1 - b : a, to = rtl ? 1 - a : b;
+      const x0 = x + from * width - (from <= 0 ? pad : 0), x1 = x + to * width + (to >= 1 ? pad : 0);
+      g.beginPath(); g.rect(x0, y - lh, x1 - x0, lh * 2); g.clip();
+    }
+    if (L.stroke) g.strokeText(line, x, y);
+    if (L.fill !== "none") g.fillText(line, x, y);
+    g.restore();
   });
 }
 
@@ -147,6 +163,10 @@ function drawLayer(g, L, T, assets, k){
         g.drawImage(im, -L.w/2, -L.h/2, L.w, L.h);
         if (L.stroke) g.strokeRect(-L.w/2, -L.h/2, L.w, L.h);
       }
+    } else if (ELEMENTS[L.shape]) {
+      g.fillStyle = g.strokeStyle = paint(g, L.fill, L.color, L.color2, L.angle, L.w, L.h);
+      g.lineJoin = g.lineCap = "round";
+      ELEMENTS[L.shape].draw(g, L.w, L.h);
     } else {
       shapePath(g, L.shape, L.w, L.h);
       if (L.fill !== "none") { g.fillStyle = paint(g, L.fill, L.color, L.color2, L.angle, L.w, L.h); g.fill(); }

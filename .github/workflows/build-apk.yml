@@ -21,6 +21,18 @@ jobs:
           else
             echo "::warning::KEYSTORE_BASE64 secret is missing; updates will need an uninstall."
           fi
+      - name: Add Urdu and Arabic fonts (Noto, SIL Open Font License)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq fonts-noto-core
+          dir=app/src/main/assets/fonts
+          mkdir -p "$dir"
+          src=/usr/share/fonts/truetype/noto
+          cp "$src/NotoNastaliqUrdu-Regular.ttf" "$dir/nastaliq.ttf"
+          cp "$src/NotoNaskhArabic-Regular.ttf" "$dir/naskh.ttf"
+          cp "$src/NotoKufiArabic-Regular.ttf" "$dir/kufi.ttf"
+          cp /usr/share/doc/fonts-noto-core/copyright "$dir/FONT-LICENSE.txt"
+          ls -l "$dir"
       - run: gradle assembleDebug
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}

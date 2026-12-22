@@ -3,9 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src file: 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src file: 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src file:; media-src data: blob:">
 <title>MRM Invite</title>
 <style>
+@font-face{font-family:"MRM Nastaliq";src:url(fonts/nastaliq.ttf)}
+@font-face{font-family:"MRM Naskh";src:url(fonts/naskh.ttf)}
+@font-face{font-family:"MRM Kufi";src:url(fonts/kufi.ttf)}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{height:100%}
 body{margin:0;background:#171a26;color:#f2f3f8;font:14px system-ui,sans-serif;overflow:hidden;user-select:none}
@@ -120,6 +123,16 @@ svg{width:22px;height:22px;vertical-align:middle}
 .cats{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-top:14px}
 .cats button{padding:24px 4px;font-size:17px;font-weight:700;color:#fff}
 .cats button.on{outline:3px solid #31f5ad;outline-offset:-3px}
+/* square timeline layers */
+.clip,.clip.sel,.eye,.eye i{border-radius:0}
+#dock.adding{display:flex;flex-direction:column;flex:0 0 46%;max-height:46%;overflow:hidden}
+.addHead{display:flex;background:#2b3045;flex:none}.addHead .tabs{flex:1;min-width:0}.addHead>button{width:44px;flex:none}
+#addGrid{flex:1;min-height:0;overflow-y:auto;align-content:start}
+.grid canvas{width:52px;height:52px}
+.phrases{padding:6px 10px}
+.phrase{display:block;width:100%;background:#2b3045;border-radius:8px;margin:6px 0;padding:8px;font-size:22px;color:#f2c76e;line-height:1.9;white-space:pre-line}
+.phrase.naskh{font-family:"MRM Naskh","Noto Naskh Arabic",serif}
+.phrase.nastaliq{font-family:"MRM Nastaliq","Noto Nastaliq Urdu",serif;line-height:2.4}
 </style>
 </head>
 <body>
@@ -135,7 +148,7 @@ svg{width:22px;height:22px;vertical-align:middle}
 
 <section id="editor" class="screen" hidden>
   <div class="top" id="projectBar">
-    <button id="back" data-icon="back" aria-label="Back"></button><input id="title" maxlength="60" aria-label="Project name">
+    <button id="back" data-icon="back" aria-label="Back"></button><input id="title" dir="auto" maxlength="60" aria-label="Project name">
     <button id="settings" data-icon="gear" aria-label="Project settings"></button><button id="export" data-icon="share" aria-label="Export"></button>
   </div>
   <div class="top" id="layerBar" hidden></div>
@@ -152,7 +165,7 @@ svg{width:22px;height:22px;vertical-align:middle}
 </section>
 
 <section id="viewer" class="screen" hidden>
-  <div class="top"><button id="viewBack" data-icon="back" aria-label="Back"></button><input id="viewTitle" readonly aria-label="Card name"></div>
+  <div class="top"><button id="viewBack" data-icon="back" aria-label="Back"></button><input id="viewTitle" dir="auto" readonly aria-label="Card name"></div>
   <div id="viewStage"><canvas id="viewCard"></canvas></div>
   <div class="transport"><button id="viewPlay" data-icon="play" aria-label="Play"></button><button id="viewReplay" aria-label="Replay">↻</button></div>
 </section>
@@ -162,6 +175,7 @@ svg{width:22px;height:22px;vertical-align:middle}
 <input id="imageInput" type="file" accept="image/*">
 <input id="musicInput" type="file" accept="audio/*">
 <input id="fileInput" type="file">
+<script src="elements.js"></script>
 <script src="model.js"></script>
 <script src="render.js"></script>
 <script src="app.js"></script>

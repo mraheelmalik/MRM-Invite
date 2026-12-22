@@ -224,7 +224,7 @@ function positions(){
 function timeline(){
   const rows = [...P.layers].reverse().map(L => {
     const clip = h("div", {className:"clip" + (L.id === sel ? " sel" : "")},
-      h("span", {textContent:L.type === "text" ? L.text : L.name}), h("i", {className:"l"}), h("i", {className:"r"}));
+      h("span", {dir:"auto", textContent:L.type === "text" ? L.text : L.name}), h("i", {className:"l"}), h("i", {className:"r"}));
     clip.dataset.id = L.id;
     const all = [...Object.keys(TRANSFORM).map(n => L[n]), ...L.fx.flatMap(f => Object.values(f.p))];
     for (const t of new Set(all.flatMap(p => p.k.map(k => k.t)))) {
@@ -299,6 +299,7 @@ function renderDock(){
   if (dock !== "add" && !L) dock = "";
   box_.hidden = !dock && !L;
   box_.classList.toggle("panel", !!(L && dock && dock !== "add"));
+  box_.classList.toggle("adding", dock === "add");
   $("fab").hidden = !!(dock || L);
   layerBar(L);
   box_.replaceChildren();
@@ -455,19 +456,20 @@ const chips = (parent, list) => parent.append(h("div", {className:"chips"}, ...l
 const panels = {
   "Edit"(el, L){
     if (L.type === "text") {
-      field(el, "Text", h("textarea", {rows:3, value:L.text, maxLength:300, oninput:e => { L.text = e.target.value; draw(); }, onchange:() => { commit(); timeline(); }}));
+      field(el, "Text", h("textarea", {dir:"auto", rows:3, value:L.text, maxLength:300, oninput:e => { L.text = e.target.value; draw(); }, onchange:() => { commit(); timeline(); }}));
       choose(el, "Font", FONTS, L.font, v => act(() => L.font = v)());
       slider(el, "Size", L.size, 10, 300, v => L.size = v);
+      chips(el, ALIGNS.map(a => button(a, act(() => L.align = a), {className:L.align === a ? "on" : ""})));
       chips(el, [button("Bold", act(() => L.bold = !L.bold), {className:L.bold ? "on" : ""}), button("Italic", act(() => L.italic = !L.italic), {className:L.italic ? "on" : ""})]);
     } else {
-      if (L.type === "shape") choose(el, "Shape", SHAPES, L.shape, v => act(() => L.shape = v)());
+      if (L.type === "shape") choose(el, "Shape", [...SHAPES, ...Object.keys(ELEMENTS)], L.shape, v => act(() => L.shape = v)());
       slider(el, "Width", L.w, 4, 1440, v => L.w = v);
       slider(el, "Height", L.h, 4, 1440, v => L.h = v);
     }
   },
   "Color & Fill"(el, L){
     if (L.type === "image") { el.append(h("p", {textContent:"Use Effects → Color to adjust a photo."})); return; }
-    chips(el, FILLS.map(f => button(f, act(() => L.fill = f), {className:L.fill === f ? "on" : ""})));
+    chips(el, FILLS.filter(f => f !== "none" || !ELEMENTS[L.shape]).map(f => button(f, act(() => L.fill = f), {className:L.fill === f ? "on" : ""})));
     colorField(el, "Color", L.color, v => L.color = v);
     if (L.fill === "gradient") { colorField(el, "Color 2", L.color2, v => L.color2 = v); slider(el, "Angle", L.angle, 0, 360, v => L.angle = v); }
     chips(el, ["#ffffff","#000000","#f2c76e","#ff5c8a","#d4f53c","#31f5ad","#3db6f2","#7b52c9"].map(c => {
@@ -475,8 +477,10 @@ const panels = {
     }));
   },
   "Border & Shadow"(el, L){
-    slider(el, "Border", L.stroke, 0, 40, v => L.stroke = v);
-    colorField(el, "Border color", L.strokeColor, v => L.strokeColor = v);
+    if (!ELEMENTS[L.shape]) {
+      slider(el, "Border", L.stroke, 0, 40, v => L.stroke = v);
+      colorField(el, "Border color", L.strokeColor, v => L.strokeColor = v);
+    }
     slider(el, "Shadow", L.shadow, 0, 60, v => L.shadow = v);
   },
   "Blending & Opacity"(el, L){
@@ -567,19 +571,43 @@ function add(type, extra){
   const L = newLayer(type, {start:Math.max(0, start), end:P.duration, ...extra});
   P.layers.push(L); commit(); select(L.id);
 }
+const ELEMENT_TABS = [...new Set(Object.values(ELEMENTS).map(e => e.cat))];
+const thumbs = {};
+function elementThumb(id){
+  if (!thumbs[id]) {
+    const e = ELEMENTS[id], c = h("canvas", {width:96, height:96}), g = c.getContext("2d"), k = 84 / Math.max(e.w, e.h);
+    g.translate(48, 48); g.scale(k, k); g.fillStyle = g.strokeStyle = e.color; g.lineJoin = g.lineCap = "round";
+    e.draw(g, e.w, e.h); thumbs[id] = c;
+  }
+  return thumbs[id];
+}
+let phraseGroup = "Bismillah";
 function addPanel(parent){
-  const tabs = h("div", {className:"tabs"}, ...["Shape","Media","Audio","Text","Template"].map(n => button(n, () => { tab = n; renderDock(); }, {className:tab === n ? "on" : ""})),
-    button("✕", () => open_("")));
-  const grid = h("div", {className:"grid"});
-  parent.append(tabs, grid);
+  const names = ["Shape", ...ELEMENT_TABS, "Calligraphy", "Media", "Audio", "Text", "Template"];
+  const tabs = h("div", {className:"tabs"}, ...names.map(n => button(n, () => { tab = n; renderDock(); }, {className:tab === n ? "on" : ""})));
+  const scroll = $("addTabs")?.scrollLeft || 0;
+  tabs.id = "addTabs";
+  const grid = h("div", {className:"grid", id:"addGrid"});
+  parent.append(h("div", {className:"addHead"}, tabs, iconButton("close", "Close", () => open_(""))), grid);
+  tabs.scrollLeft = scroll;
   if (tab === "Shape") for (const shape of SHAPES) {
     const c = h("canvas", {width:88, height:88}), g = c.getContext("2d");
     g.translate(44, 44); g.fillStyle = "#c3c5d0"; shapePath(g, shape, 72, 72); g.fill();
     grid.append(h("button", {title:shape, onclick:() => add("shape", {shape, name:shape, color:"#d4f53c"})}, c));
   }
-  if (tab === "Media") grid.append(button("Choose photo", () => $("imageInput").click()));
+  if (ELEMENT_TABS.includes(tab)) for (const [id, e] of Object.entries(ELEMENTS)) if (e.cat === tab) {
+    const [W, H] = stageSize(P), k = Math.min(1, W * .92 / e.w, H * .92 / e.h);
+    grid.append(h("button", {title:id, onclick:() => add("shape", {shape:id, name:id, color:e.color, w:Math.round(e.w * k), h:Math.round(e.h * k)})}, elementThumb(id)));
+  }
+  if (tab === "Calligraphy") {
+    grid.className = "phrases";
+    grid.append(h("div", {className:"chips"}, ...Object.keys(PHRASES).map(n => button(n, () => { phraseGroup = n; renderDock(); }, {className:phraseGroup === n ? "on" : ""}))));
+    const [font, list] = PHRASES[phraseGroup];
+    for (const text of list) grid.append(button(text, () => add("text", {name:phraseGroup, text, font, size:64, color:"#f2c76e"}), {className:"phrase " + font, dir:"rtl"}));
+  }
+  if (tab === "Media") grid.append(button("Choose photo or PNG", () => $("imageInput").click()));
   if (tab === "Audio") grid.append(button("Choose music", () => $("musicInput").click()));
-  if (tab === "Text") for (const [label, extra] of [["Heading",{size:80,bold:true}], ["Body",{size:36}], ["Script",{size:64,font:"cursive"}]])
+  if (tab === "Text") for (const [label, extra] of [["Heading",{size:80,bold:true}], ["Body",{size:36}], ["Script",{size:64,font:"cursive"}], ["Urdu",{size:56,font:"nastaliq",text:"اپنا متن لکھیں"}], ["Arabic",{size:56,font:"naskh",text:"اكتب النص هنا"}]])
     grid.append(button(label, () => { add("text", {name:label, ...extra}); open_("Edit"); }));
   if (tab === "Template") for (const [kind, label] of Object.entries(TEMPLATES))
     grid.append(button(label, act(() => {
@@ -602,7 +630,7 @@ function hit([px, py]){
     const m = pose(L, T), a = -m.r * Math.PI / 180, [w, hh] = box(L), dx = px - m.x, dy = py - m.y;
     const x = dx * Math.cos(a) - dy * Math.sin(a), y = dx * Math.sin(a) + dy * Math.cos(a);
     if (Math.abs(x) > w * m.s / 2 || Math.abs(y) > hh * m.s / 2) return false;
-    return L.fill !== "none" || L.type !== "shape" || Math.abs(x) > w * m.s / 2 - 30 || Math.abs(y) > hh * m.s / 2 - 30;
+    return (L.fill !== "none" && !ELEMENTS[L.shape]?.hollow) || L.type !== "shape" || Math.abs(x) > w * m.s / 2 - 30 || Math.abs(y) > hh * m.s / 2 - 30;
   });
 }
 function beginGesture(){
@@ -798,4 +826,9 @@ $("zoom").onclick = () => { pps = pps >= 120 ? 30 : pps * 2; timeline(); };
 $("fab").onclick = () => open_("add");
 document.addEventListener("visibilitychange", () => { if (document.hidden) { pause(); if (saveTimer) saveDraft(); } });
 onresize = draw;
+// Draw again once the bundled fonts have loaded.
+if (document.fonts) {
+  document.fonts.onloadingdone = () => draw();
+  for (const f of ["Nastaliq","Naskh","Kufi"]) document.fonts.load(`32px "MRM ${f}"`, "ا").catch(() => {});
+}
 goHome().then(checkIncoming);

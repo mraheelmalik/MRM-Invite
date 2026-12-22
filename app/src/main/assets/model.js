@@ -2,7 +2,8 @@
 const MAX_MUSIC = 30 * 1024 * 1024, MAX_FILE = 80 * 1024 * 1024;
 const RATIOS = {"16:9":[16,9], "9:16":[9,16], "4:5":[4,5], "1:1":[1,1], "4:3":[4,3]};
 const RESOLUTIONS = [540, 720, 1080], RATES = [24, 30, 60];
-const FONTS = ["serif","sans-serif","cursive","monospace","fantasy"];
+const FONTS = ["serif","sans-serif","cursive","monospace","fantasy","nastaliq","naskh","kufi"];
+const ALIGNS = ["center","left","right"];
 const BLENDS = ["source-over","lighter","screen","multiply","overlay","darken","lighten","difference"];
 const SHAPES = ["circle","square","rounded","triangle","diamond","pentagon","hexagon","star","flower","heart","arrow","plus","ring","arc","pie","line","parallelogram","trapezoid"];
 const FILLS = ["solid","gradient","none"];
@@ -61,7 +62,7 @@ function addKey(p, t, v, curve = CURVES.Smooth){
 
 /* ---------- layers, presets, templates ---------- */
 function newLayer(type, extra = {}){
-  const L = {id:uid(), type, name:type, hidden:false, start:0, end:8, text:"Your text", font:"serif", size:64, bold:false, italic:false,
+  const L = {id:uid(), type, name:type, hidden:false, start:0, end:8, text:"Your text", font:"serif", size:64, bold:false, italic:false, align:"center",
     shape:"square", w:240, h:240, asset:"", fill:"solid", color:"#ffffff", color2:"#f2c76e", angle:90,
     stroke:0, strokeColor:"#f2c76e", shadow:0, blend:"source-over", fx:[]};
   for (const k in TRANSFORM) L[k] = prop(TRANSFORM[k][3]);
@@ -150,7 +151,7 @@ function sanitize(s, rawAssets){
     const end = num(l.end, .1, duration, duration);
     Object.assign(L, {name:str(l.name, 40, l.type), hidden:bool(l.hidden), end, start:num(l.start, 0, end - .1, 0), text:str(l.text, 300),
       font:one(l.font, FONTS, "serif"), size:num(l.size, 10, 300, 64), bold:bool(l.bold), italic:bool(l.italic),
-      shape:one(l.shape, SHAPES, "square"), w:num(l.w, 4, 2000, 240), h:num(l.h, 4, 2000, 240),
+      shape:one(l.shape, [...SHAPES, ...Object.keys(ELEMENTS)], "square"), align:one(l.align, ALIGNS, "center"), w:num(l.w, 4, 2000, 240), h:num(l.h, 4, 2000, 240),
       asset:assets[l.asset]?.startsWith("data:image/") ? l.asset : "", fill:one(l.fill, FILLS, "solid"),
       color:color(l.color, "#ffffff"), color2:color(l.color2, "#f2c76e"), angle:num(l.angle, 0, 360, 90),
       stroke:num(l.stroke, 0, 40, 0), strokeColor:color(l.strokeColor, "#f2c76e"), shadow:num(l.shadow, 0, 60, 0),
