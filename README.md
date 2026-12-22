@@ -10,5 +10,10 @@ Before installing the first APK, add two repository secrets (Settings → Secret
 `KEYSTORE_BASE64` and `KEYSTORE_PASSWORD`. Keep a private backup of both; never commit them.
 
 ## Editor
-Layers (text, image, box, circle, star), timeline with trim and move, keyframes with easing, in/out animations,
-blend, outline, shadow, glow, blur, undo/redo, music up to 30 MB, `.mrm` save/share and video export.
+Home screen with templates and saved drafts, ratio/resolution/frame rate choice, scrolling timeline, shapes, text,
+photos, music, split and trim, gradients, keyframes with speed curves, presets and effects.
+
+## File formats
+- `.mrm`: finished invitation, opens to watch only. The format is scrambled, not encrypted.
+- `.tmrm`: XML template, imported as a new editable draft.
+- Video: MP4 or WebM, depending on the phone.

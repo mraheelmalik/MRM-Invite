@@ -1,0 +1,185 @@
+"use strict";
+const images = {}, keyed = {};
+let redraw = () => {};
+
+// The short side of the picture is always 720 units; positions are measured from the centre.
+function stageSize(p){
+  const [a, b] = RATIOS[p.ratio];
+  return a < b ? [720, 720 * b / a] : [720 * a / b, 720];
+}
+function image(assets, id){
+  const src = assets[id];
+  if (!src) return null;
+  let im = images[id];
+  if (!im || im.src !== src) { im = images[id] = new Image(); im.onload = () => redraw(); im.src = src; }
+  return im.complete && im.width ? im : null;
+}
+function chromaKey(im, id, color, tolerance){
+  const key = `${color}:${Math.round(tolerance / 5)}`;
+  if (keyed[id]?.key === key && keyed[id].src === im.src) return keyed[id].canvas;
+  const c = document.createElement("canvas"); c.width = im.width; c.height = im.height;
+  const x = c.getContext("2d"); x.drawImage(im, 0, 0);
+  const d = x.getImageData(0, 0, c.width, c.height), px = d.data;
+  const [r, gr, b] = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16));
+  for (let i = 0; i < px.length; i += 4) if (Math.hypot(px[i] - r, px[i+1] - gr, px[i+2] - b) < tolerance) px[i+3] = 0;
+  x.putImageData(d, 0, 0);
+  keyed[id] = {key, src:im.src, canvas:c};
+  return c;
+}
+
+const fontOf = L => `${L.italic ? "italic " : ""}${L.bold ? "bold " : ""}${L.size}px ${L.font}`;
+const measure = document.createElement("canvas").getContext("2d");
+function box(L){
+  if (L.type !== "text") return [L.w, L.h];
+  measure.font = fontOf(L);
+  const lines = L.text.split("\n");
+  return [Math.max(20, ...lines.map(s => measure.measureText(s).width)), lines.length * L.size * 1.3];
+}
+
+function shapePath(g, shape, w, h){
+  const pts = list => { list.forEach(([x, y], i) => i ? g.lineTo(x * w, y * h) : g.moveTo(x * w, y * h)); g.closePath(); };
+  const ngon = (n, r2 = null) => pts(Array.from({length:r2 ? n * 2 : n}, (_, i) => {
+    const a = i * Math.PI * 2 / (r2 ? n * 2 : n) - Math.PI / 2, r = r2 && i % 2 ? r2 : .5;
+    return [Math.cos(a) * r, Math.sin(a) * r];
+  }));
+  g.beginPath();
+  switch (shape) {
+    case "circle": g.ellipse(0, 0, w/2, h/2, 0, 0, Math.PI * 2); break;
+    case "rounded": g.roundRect(-w/2, -h/2, w, h, Math.min(w, h) * .2); break;
+    case "triangle": pts([[0,-.5],[.5,.5],[-.5,.5]]); break;
+    case "diamond": pts([[0,-.5],[.5,0],[0,.5],[-.5,0]]); break;
+    case "pentagon": ngon(5); break;
+    case "hexagon": ngon(6); break;
+    case "star": ngon(5, .22); break;
+    case "flower":
+      for (let i = 0; i < 5; i++) { const a = i * Math.PI * .4 - Math.PI / 2; g.moveTo(0, 0); g.ellipse(Math.cos(a)*w*.25, Math.sin(a)*h*.25, w*.25, h*.16, a, 0, Math.PI * 2); }
+      break;
+    case "heart":
+      g.moveTo(0, h*.5); g.bezierCurveTo(-w*.1, h*.35, -w*.5, h*.08, -w*.5, -h*.17); g.bezierCurveTo(-w*.5, -h*.55, -w*.08, -h*.58, 0, -h*.25);
+      g.bezierCurveTo(w*.08, -h*.58, w*.5, -h*.55, w*.5, -h*.17); g.bezierCurveTo(w*.5, h*.08, w*.1, h*.35, 0, h*.5); break;
+    case "arrow": pts([[-.5,-.15],[.05,-.15],[.05,-.4],[.5,0],[.05,.4],[.05,.15],[-.5,.15]]); break;
+    case "plus": pts([[-.17,-.5],[.17,-.5],[.17,-.17],[.5,-.17],[.5,.17],[.17,.17],[.17,.5],[-.17,.5],[-.17,.17],[-.5,.17],[-.5,-.17],[-.17,-.17]]); break;
+    case "ring": g.ellipse(0, 0, w/2, h/2, 0, 0, Math.PI * 2); g.ellipse(0, 0, w*.34, h*.34, 0, Math.PI * 2, 0, true); break;
+    case "arc": g.ellipse(0, 0, w/2, h/2, 0, -.3, Math.PI * 1.5); g.ellipse(0, 0, w*.38, h*.38, 0, Math.PI * 1.5, -.3, true); g.closePath(); break;
+    case "pie": g.moveTo(0, 0); g.ellipse(0, 0, w/2, h/2, 0, 0, Math.PI * 1.7); g.closePath(); break;
+    case "line": g.rect(-w/2, -h*.04, w, h*.08); break;
+    case "parallelogram": pts([[-.25,-.35],[.5,-.35],[.25,.35],[-.5,.35]]); break;
+    case "trapezoid": pts([[-.3,-.4],[.3,-.4],[.5,.4],[-.5,.4]]); break;
+    default: g.rect(-w/2, -h/2, w, h);
+  }
+}
+function paint(g, fill, c1, c2, angle, w, h){
+  if (fill !== "gradient") return c1;
+  const a = angle * Math.PI / 180, dx = Math.cos(a) * w / 2, dy = Math.sin(a) * h / 2;
+  const gr = g.createLinearGradient(-dx, -dy, dx, dy);
+  gr.addColorStop(0, c1); gr.addColorStop(1, c2);
+  return gr;
+}
+
+// Position, size and visibility of a layer at a moment, after movement effects.
+function pose(L, T){
+  const t = T - L.start;
+  const m = {x:value(L.x, t), y:value(L.y, t), s:value(L.scale, t), r:value(L.rot, t), o:value(L.opacity, t), sx:1, sy:1,
+    filters:[], glow:0, copies:1, dx:0, dy:0, from:0, to:1, chroma:null};
+  for (const f of L.fx) {
+    const v = n => value(f.p[n], t), wave = n => Math.sin(t * v(n) * Math.PI * 2);
+    switch (f.type) {
+      case "blur": m.filters.push(["blur", v("radius")]); break;
+      case "glow": m.glow = v("size"); break;
+      case "exposure": m.filters.push(["brightness", v("amount")]); break;
+      case "contrast": m.filters.push(["contrast", v("amount")]); break;
+      case "saturation": m.filters.push(["saturate", v("amount")]); break;
+      case "hue": m.filters.push(["hue-rotate", v("degrees")]); break;
+      case "gray": m.filters.push(["grayscale", v("amount")]); break;
+      case "invert": m.filters.push(["invert", v("amount")]); break;
+      case "chroma": m.chroma = [f.color, v("tolerance")]; break;
+      case "shake": m.x += Math.sin(t * v("speed") * 7.3) * v("amount"); m.y += Math.cos(t * v("speed") * 9.1) * v("amount"); break;
+      case "swing": m.r += wave("speed") * v("angle"); break;
+      case "pulse": m.s *= 1 + wave("speed") * v("amount"); break;
+      case "float": m.y += wave("speed") * v("distance"); break;
+      case "spin": m.r += t * v("speed"); break;
+      case "squeeze": m.sx *= 1 - v("amount"); m.sy *= 1 + v("amount"); break;
+      case "flip": m.sx *= Math.cos(t * v("speed") * Math.PI * 2); break;
+      case "repeat": m.copies = Math.round(v("count")); m.dx = v("dx"); m.dy = v("dy"); break;
+      case "progress": m.from = v("start") / 100; m.to = v("end") / 100; break;
+    }
+  }
+  return m;
+}
+
+function drawText(g, L, m){
+  g.font = fontOf(L); g.textAlign = "left"; g.textBaseline = "middle";
+  const lines = L.text.split("\n"), lh = L.size * 1.3, [w, h] = box(L), total = Array.from(L.text.replace(/\n/g, "")).length;
+  const first = Math.round(m.from * total), last = Math.round(m.to * total);
+  g.fillStyle = paint(g, L.fill, L.color, L.color2, L.angle, w, h);
+  let seen = 0;
+  lines.forEach((line, i) => {
+    const chars = Array.from(line);
+    const a = clamp(first - seen, 0, chars.length), b = clamp(last - seen, 0, chars.length);
+    seen += chars.length;
+    if (b <= a) return;
+    // Words are never split into letters, so joined scripts such as Urdu stay joined.
+    const head = chars.slice(0, a).join(""), part = chars.slice(a, b).join("");
+    const x = -g.measureText(line).width / 2 + g.measureText(head).width, y = (i - (lines.length - 1) / 2) * lh;
+    if (L.stroke) g.strokeText(part, x, y);
+    if (L.fill !== "none") g.fillText(part, x, y);
+  });
+}
+
+function drawLayer(g, L, T, assets, k){
+  if (L.hidden || T < L.start || T > L.end) return;
+  const m = pose(L, T);
+  for (let c = 0; c < m.copies; c++) {
+    g.save();
+    g.translate(m.x + m.dx * c, m.y + m.dy * c); g.rotate(m.r * Math.PI / 180); g.scale(m.s * m.sx, m.s * m.sy);
+    g.globalAlpha = clamp(m.o, 0, 1);
+    g.globalCompositeOperation = L.blend;
+    // blur and shadow are in canvas pixels, so they are scaled with the output size
+    if (m.filters.length) g.filter = m.filters.map(([n, v]) => `${n}(${n === "blur" ? v * k + "px" : n === "hue-rotate" ? v + "deg" : v})`).join(" ");
+    if (m.glow) { g.shadowColor = L.fill === "none" ? L.strokeColor : L.color; g.shadowBlur = m.glow * k; }
+    else if (L.shadow) { g.shadowColor = "#000000cc"; g.shadowBlur = L.shadow * k; g.shadowOffsetY = L.shadow * k / 2; }
+    g.strokeStyle = L.strokeColor; g.lineWidth = L.stroke; g.lineJoin = "round";
+    if (L.type === "text") drawText(g, L, m);
+    else if (L.type === "image") {
+      let im = image(assets, L.asset);
+      if (im) {
+        if (m.chroma) im = chromaKey(im, L.asset, ...m.chroma);
+        g.drawImage(im, -L.w/2, -L.h/2, L.w, L.h);
+        if (L.stroke) g.strokeRect(-L.w/2, -L.h/2, L.w, L.h);
+      }
+    } else {
+      shapePath(g, L.shape, L.w, L.h);
+      if (L.fill !== "none") { g.fillStyle = paint(g, L.fill, L.color, L.color2, L.angle, L.w, L.h); g.fill(); }
+      if (L.stroke) g.stroke();
+    }
+    g.restore();
+  }
+}
+
+function render(canvas, p, assets, T, selected){
+  const [W, H] = stageSize(p), k = p.res / 720;
+  const cw = Math.round(W * k / 2) * 2, ch = Math.round(H * k / 2) * 2;
+  if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
+  const g = canvas.getContext("2d");
+  g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, cw, ch);
+  g.setTransform(k, 0, 0, k, cw / 2, ch / 2);
+  if (p.bg !== "none") {
+    g.fillStyle = paint(g, p.bg, p.bg1, p.bg2, 90, W, H);
+    g.fillRect(-W/2, -H/2, W, H);
+  }
+  if (p.particles !== "none") for (let i = 0; i < 60; i++) {
+    g.save();
+    g.translate((i * 104.9) % W - W/2 + Math.sin(T * 1.3 + i) * 22, ((i * 181.3) + T * (45 + (i % 7) * 12)) % (H + 80) - H/2 - 40);
+    g.rotate(T * (1 + i % 3) + i); g.globalAlpha = .6; g.fillStyle = i % 3 ? p.particleColor : "#ffffff";
+    if (p.particles === "confetti") g.fillRect(-6, -3, 12, 7);
+    else { g.beginPath(); g.ellipse(0, 0, p.particles === "snow" ? 4 : 8, 4, 0, 0, 7); g.fill(); }
+    g.restore();
+  }
+  for (const L of p.layers) drawLayer(g, L, T, assets, k);
+  if (selected && T >= selected.start && T <= selected.end) {
+    const m = pose(selected, T), [w, h] = box(selected);
+    g.save(); g.translate(m.x, m.y); g.rotate(m.r * Math.PI / 180);
+    g.strokeStyle = "#31f5ad"; g.lineWidth = 3; g.setLineDash([12, 8]);
+    g.strokeRect(-w * m.s / 2, -h * m.s / 2, w * m.s, h * m.s); g.restore();
+  }
+}
