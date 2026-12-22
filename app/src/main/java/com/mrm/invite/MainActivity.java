@@ -1,10 +1,12 @@
 package com.mrm.invite;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import android.util.Base64;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -17,20 +19,22 @@ import androidx.core.content.FileProvider;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.nio.charset.StandardCharsets;
 
 public class MainActivity extends Activity {
     private static final int PICK_MEDIA = 1, PICK_MRM = 2, SAVE_MRM = 3;
-    private static final int MAX_BYTES = 12 * 1024 * 1024;
+    private static final int MAX_BYTES = 80 * 1024 * 1024;
 
     private WebView web;
     private ValueCallback<Uri[]> mediaCallback;
     private volatile String pendingOpen;
-    private volatile String pendingSave;
+    private File outgoing;
+    private OutputStream outgoingStream;
+    private volatile File pendingSave;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -125,13 +129,20 @@ public class MainActivity extends Activity {
         if (result != RESULT_OK || data == null || data.getData() == null) return;
         if (request == PICK_MRM) read(data.getData());
         if (request == SAVE_MRM && pendingSave != null) {
-            try (OutputStream out = getContentResolver().openOutputStream(data.getData())) {
-                out.write(pendingSave.getBytes(StandardCharsets.UTF_8));
-                toast("Saved");
-            } catch (Exception e) {
-                toast("Could not save the file");
-            }
+            File source = pendingSave;
+            Uri target = data.getData();
             pendingSave = null;
+            new Thread(() -> {
+                try (InputStream in = new FileInputStream(source);
+                     OutputStream out = getContentResolver().openOutputStream(target)) {
+                    byte[] buffer = new byte[65536];
+                    int n;
+                    while ((n = in.read(buffer)) > 0) out.write(buffer, 0, n);
+                    toast("Saved");
+                } catch (Exception e) {
+                    toast("Could not save the file");
+                }
+            }).start();
         }
     }
 
@@ -152,34 +163,71 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public void saveFile(String name, String content) {
-            pendingSave = content;
-            Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
-                    .addCategory(Intent.CATEGORY_OPENABLE)
-                    .setType("application/octet-stream")
-                    .putExtra(Intent.EXTRA_TITLE, new File(name).getName());
-            runOnUiThread(() -> startActivityForResult(intent, SAVE_MRM));
+        public void beginFile(String name) {
+            try {
+                if (outgoingStream != null) outgoingStream.close();
+                File dir = new File(getCacheDir(), "shared");
+                dir.mkdirs();
+                outgoing = new File(dir, new File(name).getName());
+                outgoingStream = new FileOutputStream(outgoing);
+            } catch (IOException e) {
+                outgoingStream = null;
+                toast("Could not create the file");
+            }
         }
 
         @JavascriptInterface
-        public void shareFile(String name, String content) {
+        public void appendFile(String base64) {
+            if (outgoingStream == null) return;
             try {
-                File dir = new File(getCacheDir(), "shared");
-                dir.mkdirs();
-                File file = new File(dir, new File(name).getName());
-                try (OutputStream out = new FileOutputStream(file)) {
-                    out.write(content.getBytes(StandardCharsets.UTF_8));
-                }
-                Uri uri = FileProvider.getUriForFile(MainActivity.this, "com.mrm.invite.files", file);
-                Intent send = new Intent(Intent.ACTION_SEND)
-                        .setType("application/octet-stream")
-                        .putExtra(Intent.EXTRA_STREAM, uri)
-                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                send.setClipData(ClipData.newRawUri(name, uri));
-                runOnUiThread(() -> startActivity(Intent.createChooser(send, "Share invitation")));
-            } catch (Exception e) {
-                toast("Could not share the file");
+                outgoingStream.write(Base64.decode(base64, Base64.DEFAULT));
+            } catch (IOException e) {
+                outgoingStream = null;
+                toast("Could not write the file. Check free space.");
             }
         }
+
+        // action: "save", "share" or "video" (ask the user which of the two)
+        @JavascriptInterface
+        public void finishFile(String action, String mime) {
+            if (outgoingStream == null) return;
+            try {
+                outgoingStream.close();
+            } catch (IOException e) {
+                toast("Could not write the file");
+                return;
+            } finally {
+                outgoingStream = null;
+            }
+            File file = outgoing;
+            runOnUiThread(() -> {
+                if ("save".equals(action)) save(file, mime);
+                else if ("share".equals(action)) share(file, mime);
+                else new AlertDialog.Builder(MainActivity.this)
+                        .setTitle("Video ready")
+                        .setPositiveButton("Share", (d, w) -> share(file, mime))
+                        .setNegativeButton("Save", (d, w) -> save(file, mime))
+                        .show();
+            });
+        }
+    }
+
+    private void save(File file, String mime) {
+        pendingSave = file;
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType(mime)
+                .putExtra(Intent.EXTRA_TITLE, file.getName());
+        startActivityForResult(intent, SAVE_MRM);
+    }
+
+    private void share(File file, String mime) {
+        Uri uri = FileProvider.getUriForFile(this, "com.mrm.invite.files", file);
+        Intent send = new Intent(Intent.ACTION_SEND)
+                .setType(mime)
+                .putExtra(Intent.EXTRA_STREAM, uri)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        send.setClipData(ClipData.newRawUri(file.getName(), uri));
+        startActivity(Intent.createChooser(send, "Share invitation"));
     }
 }

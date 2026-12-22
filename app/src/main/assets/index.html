@@ -2,253 +2,677 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; media-src data:">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:">
 <title>MRM Invite</title>
 <style>
 *{box-sizing:border-box}
-body{margin:0;background:#14121c;color:#f3f0fa;font:16px system-ui,sans-serif}
-main{max-width:520px;margin:0 auto;padding:12px}
-h1{font-size:20px;margin:4px 0 12px}
-canvas{display:block;width:100%;max-height:70vh;object-fit:contain;border-radius:14px;background:#000}
-.row{display:flex;gap:8px;margin:10px 0}
-button{flex:1;padding:12px 6px;border:0;border-radius:10px;background:#6c4cf1;color:#fff;font:600 15px system-ui}
-button.alt{background:#2c2840}
-label{display:block;margin:10px 0 4px;font-size:13px;color:#b9b3d1}
-input,select,textarea{width:100%;padding:10px;border-radius:8px;border:1px solid #3a3554;background:#1e1b2b;color:inherit;font:inherit}
-#status{min-height:20px;color:#ffd479;font-size:14px}
+html,body{height:100%}
+body{margin:0;background:#121019;color:#f1eefa;font:14px system-ui,sans-serif;overflow:hidden}
+#app{display:flex;flex-direction:column;height:100%;max-width:640px;margin:0 auto}
+.bar{display:flex;gap:4px;padding:4px 6px;align-items:center;flex:none;overflow-x:auto}
+button,.file{flex:1 0 auto;padding:8px 10px;border:0;border-radius:8px;background:#2a2640;color:inherit;font:600 13px system-ui;text-align:center}
+button.on,button.main{background:#6c4cf1}
+button:disabled{opacity:.35}
+#stage{flex:1 1 34%;min-height:120px;display:flex;justify-content:center;background:#08070c}
+canvas{height:100%;max-width:100%;object-fit:contain;touch-action:none}
+#time{flex:1;text-align:center;font-variant-numeric:tabular-nums}
+#status{flex:none;min-height:18px;padding:0 8px;color:#ffd479;font-size:12px}
+#timeline{flex:none;height:136px;overflow-y:auto;background:#191624;position:relative}
+#ruler{height:20px;margin-left:72px;background:#232035;position:sticky;top:0;z-index:3;touch-action:none;font-size:10px}
+#ruler span{position:absolute;top:3px;color:#8f89ab}
+.track{display:flex;height:28px;border-bottom:1px solid #24203a}
+.name{width:72px;flex:none;padding:6px 4px;font-size:11px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.lane{flex:1;position:relative}
+.clip{position:absolute;top:3px;bottom:3px;background:#453a80;border-radius:5px;touch-action:none}
+.sel .clip{background:#6c4cf1}.sel .name{color:#ffd479}
+.clip i{position:absolute;top:0;bottom:0;width:12px;background:#ffffff55}
+.clip i.l{left:0}.clip i.r{right:0}
+.kf{position:absolute;top:7px;width:8px;height:8px;margin-left:-4px;background:#ffd479;transform:rotate(45deg);pointer-events:none}
+#head{position:absolute;top:0;bottom:0;width:2px;background:#ff5c8a;z-index:4;pointer-events:none}
+#panel{flex:1 1 30%;overflow-y:auto;padding:4px 10px 16px}
+.f{display:flex;align-items:center;gap:8px;margin:7px 0}
+.f>span{width:82px;flex:none;color:#b7b1d0;font-size:12px}
+.f>input:not([type=color]):not([type=checkbox]),.f>select,.f>textarea{flex:1;min-width:0;padding:7px;border-radius:7px;border:1px solid #3a3554;background:#1e1b2b;color:inherit;font:inherit}
+.f>input[type=range]{padding:0!important;border:0!important}
+.f>b{width:44px;text-align:right;font-weight:400;font-size:12px}
+.f>button{flex:none;width:36px}
+input[type=file]{display:none}
 </style>
 </head>
 <body>
-<main>
-<h1>MRM Invite</h1>
-<canvas id="card" width="1080" height="1920"></canvas>
-<div class="row">
-  <button id="replay" class="alt">Replay</button>
-  <button id="open" class="alt">Open .mrm</button>
+<div id="app">
+  <div class="bar">
+    <button id="open">Open</button><button id="save">Save .mrm</button><button id="share">Share .mrm</button>
+    <button id="video" class="main">Export video</button>
+  </div>
+  <div id="stage"><canvas id="card" width="720" height="1280"></canvas></div>
+  <div class="bar">
+    <button id="play" class="main">Play</button><span id="time"></span>
+    <button id="undo">Undo</button><button id="redo">Redo</button>
+  </div>
+  <div id="status" role="status"></div>
+  <div class="bar">
+    <button data-add="text">+ Text</button><button data-add="image">+ Image</button><button data-add="rect">+ Box</button>
+    <button data-add="ellipse">+ Circle</button><button data-add="star">+ Star</button><button id="addMusic">+ Music</button>
+  </div>
+  <div id="timeline"><div id="ruler"></div><div id="tracks"></div><div id="head"></div></div>
+  <div class="bar" id="tabs">
+    <button data-tab="layer" class="on">Layer</button><button data-tab="move">Transform</button>
+    <button data-tab="fx">Effects</button><button data-tab="project">Project</button>
+  </div>
+  <div id="panel"></div>
 </div>
-<div class="row">
-  <button id="save">Save .mrm</button>
-  <button id="share">Share .mrm</button>
-</div>
-<div id="status" role="status"></div>
-
-<label for="template">Template</label>
-<select id="template"><option value="wedding">Wedding</option><option value="birthday">Birthday</option></select>
-<label for="heading">Heading</label><input id="heading" maxlength="60">
-<label for="names">Name(s)</label><input id="names" maxlength="60">
-<label for="message">Message</label><textarea id="message" rows="2" maxlength="160"></textarea>
-<label for="date">Date</label><input id="date" maxlength="40">
-<label for="time">Time</label><input id="time" maxlength="40">
-<label for="venue">Venue</label><textarea id="venue" rows="2" maxlength="120"></textarea>
-<label for="photo">Photo (optional)</label><input id="photo" type="file" accept="image/*">
-<label for="music">Music (optional, up to 5 MB)</label><input id="music" type="file" accept="audio/*">
-<div class="row">
-  <button id="noPhoto" class="alt">Remove photo</button>
-  <button id="noMusic" class="alt">Remove music</button>
-</div>
-<input id="mrmInput" type="file" hidden>
-</main>
+<input id="imageInput" type="file" accept="image/*">
+<input id="musicInput" type="file" accept="audio/*">
+<input id="mrmInput" type="file">
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
 const cv = $("card"), g = cv.getContext("2d");
 const native = window.Android || null;
-const FIELDS = {heading:60, names:60, message:160, date:40, time:40, venue:120};
-const DEFAULTS = {
-  wedding:{heading:"Wedding Invitation", names:"Ali & Sara", message:"Together with our families, we invite you to celebrate with us.", date:"Saturday, 20 February 2027", time:"7:00 PM", venue:"Royal Garden Hall, Lahore"},
-  birthday:{heading:"Birthday Party", names:"Hamza turns 7", message:"Come join the fun, games and cake!", date:"Sunday, 14 March 2027", time:"5:00 PM", venue:"House 12, Model Town"}
-};
-const THEMES = {
-  wedding:{bg:["#2a0f1d","#6e2440"], accent:"#f2c76e", text:"#fff6ea", bits:["#f2c76e","#ffd9e1","#ffffff"]},
-  birthday:{bg:["#10204f","#4b2a8c"], accent:"#ffd23f", text:"#ffffff", bits:["#ff5c8a","#3ee0c5","#ffd23f","#7ab6ff"]}
-};
-let card = {template:"wedding", ...DEFAULTS.wedding, photo:"", music:""};
-let photoImg = null, audio = null, start = performance.now();
+const W = 720, H = 1280;
+const MAX_MUSIC = 30 * 1024 * 1024, MAX_FILE = 80 * 1024 * 1024;
+const PROPS = {x:[-720,1440,W/2,1], y:[-1280,2560,H/2,1], scale:[0,6,1,.01], rot:[-720,720,0,1], opacity:[0,1,1,.01]};
+const PROP_NAMES = {x:"Position X", y:"Position Y", scale:"Scale", rot:"Rotation", opacity:"Opacity"};
+const TYPES = ["text","image","rect","ellipse","star"];
+const EASES = {linear:u=>u, "ease in":u=>u*u*u, "ease out":u=>1-(1-u)**3, "ease in-out":u=>u<.5?4*u*u*u:1-(-2*u+2)**3/2,
+  bounce:u=>{const n=7.5625,d=2.75;if(u<1/d)return n*u*u;if(u<2/d)return n*(u-=1.5/d)*u+.75;if(u<2.5/d)return n*(u-=2.25/d)*u+.9375;return n*(u-=2.625/d)*u+.984375},
+  hold:()=>0};
+const ANIMS = ["none","fade","slide up","slide down","slide left","slide right","zoom","spin","typewriter"];
+const BLENDS = ["source-over","lighter","screen","multiply","overlay"];
+const FONTS = ["serif","sans-serif","cursive","monospace","fantasy"];
 
+/* ---------- project model ---------- */
+let assets = {};           // id -> data URL; kept out of undo history
+const images = {};         // id -> Image
+let seq = 1;
+const uid = () => "i" + Date.now().toString(36) + (seq++);
+const prop = v => ({v, k:[]});
+
+function newLayer(type, extra = {}){
+  const L = {id:uid(), type, name:type, start:0, end:8, text:"Your text", font:"serif", size:64, bold:false, italic:false,
+    color:"#ffffff", w:240, h:240, asset:"", round:false, stroke:0, strokeColor:"#f2c76e", shadow:0, glow:0, blur:0,
+    blend:"source-over", inAnim:"fade", outAnim:"none", animTime:.8};
+  for (const k in PROPS) L[k] = prop(PROPS[k][2]);
+  return Object.assign(L, extra);
+}
+
+function template(kind){
+  const bd = kind === "birthday", accent = bd ? "#ffd23f" : "#f2c76e";
+  const p = {name:"Invitation", duration:8, bg1:bd?"#10204f":"#2a0f1d", bg2:bd?"#4b2a8c":"#6e2440",
+    particles:kind === "blank" ? "none" : bd ? "confetti" : "petals", particleColor:accent, music:"", layers:[]};
+  if (kind === "blank") return p;
+  const text = (name, value, y, size, start, color = "#ffffff", extra = {}) => p.layers.push(newLayer("text",
+    {name, text:value, size, color, y:prop(y), start, end:8, inAnim:"slide up", ...extra}));
+  p.layers.push(newLayer("rect", {name:"Frame", w:660, h:1220, color:"", stroke:4, strokeColor:accent, inAnim:"zoom"}));
+  text("Heading", bd ? "Birthday Party" : "Wedding Invitation", 190, 56, .2, accent, {italic:true});
+  text("Names", bd ? "Hamza turns 7" : "Ali & Sara", 480, 80, .9, "#ffffff", {bold:true, glow:bd?0:12});
+  text("Message", bd ? "Come join the fun, games and cake!" : "Together with our families,\nwe invite you to celebrate with us.", 640, 30, 1.6);
+  text("Date", bd ? "Sunday, 14 March 2027" : "Saturday, 20 February 2027", 810, 38, 2.3, accent, {bold:true});
+  text("Time", bd ? "5:00 PM" : "7:00 PM", 875, 34, 2.6);
+  text("Venue", bd ? "House 12, Model Town" : "Royal Garden Hall, Lahore", 960, 32, 2.9);
+  return p;
+}
+
+let P = template("wedding"), sel = P.layers[2].id, tab = "layer";
+let T = 7, playing = false, last = 0, recording = false;
+let undoStack = [], redoStack = [], committed = JSON.stringify(P);
+const audio = new Audio(); audio.loop = true;
+
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const layer = () => P.layers.find(l => l.id === sel);
 const status = t => { $("status").textContent = t; };
 
-function fillForm(){ for (const k of ["template", ...Object.keys(FIELDS)]) $(k).value = card[k]; }
-
-function loadMedia(){
-  photoImg = null;
-  if (card.photo) { const im = new Image(); im.onload = () => { photoImg = im; }; im.src = card.photo; }
-  if (audio) audio.pause();
-  audio = card.music ? new Audio(card.music) : null;
-  if (audio) audio.loop = true;
-}
-
-function replay(){
-  start = performance.now();
-  if (audio) { audio.currentTime = 0; audio.play().catch(() => status("Tap Replay to play music.")); }
-}
-
-/* ---------- drawing ---------- */
-const clamp = v => Math.max(0, Math.min(1, v));
-const ease = v => 1 - Math.pow(1 - clamp(v), 3);
-
-function wrap(text, width){
-  const out = [];
-  for (const para of text.split("\n")) {
-    let line = "";
-    for (const word of para.split(/\s+/)) {
-      const test = line ? line + " " + word : word;
-      if (line && g.measureText(test).width > width) { out.push(line); line = word; } else line = test;
-    }
-    out.push(line);
+function value(p, t){
+  const k = p.k;
+  if (!k.length) return p.v;
+  if (t <= k[0].t) return k[0].v;
+  for (let i = 1; i < k.length; i++) if (t <= k[i].t) {
+    const a = k[i-1], b = k[i];
+    return a.v + (b.v - a.v) * EASES[a.e]((t - a.t) / (b.t - a.t || 1));
   }
-  return out;
+  return k[k.length-1].v;
+}
+const localTime = L => +clamp(T - L.start, 0, L.end - L.start).toFixed(2);
+const keyAt = (p, t) => p.k.find(k => Math.abs(k.t - t) < .06);
+
+// Editing an animated property records a keyframe at the playhead.
+function setProp(L, name, v){
+  const p = L[name], t = localTime(L);
+  v = clamp(v, PROPS[name][0], PROPS[name][1]);
+  if (!p.k.length) { p.v = v; return; }
+  const k = keyAt(p, t);
+  if (k) k.v = v; else { p.k.push({t, v, e:"ease in-out"}); p.k.sort((a, b) => a.t - b.t); }
+}
+function toggleKey(L, name){
+  const p = L[name], t = localTime(L), k = keyAt(p, t);
+  if (k) { p.v = k.v; p.k.splice(p.k.indexOf(k), 1); }
+  else { p.k.push({t, v:value(p, t), e:"ease in-out"}); p.k.sort((a, b) => a.t - b.t); }
 }
 
-// Draws wrapped, centred text that slides up and fades in. Returns the next free y.
-function block(text, y, size, color, t, delay, style){
-  if (!text) return y;
-  const p = ease((t - delay) / 0.9);
+/* ---------- history ---------- */
+function commit(){
+  const now = JSON.stringify(P);
+  if (now === committed) return;
+  undoStack.push(committed); if (undoStack.length > 80) undoStack.shift();
+  redoStack = []; committed = now; buttons();
+}
+function history_(from, to){
+  if (!from.length) return;
+  to.push(committed); committed = from.pop(); P = JSON.parse(committed);
+  refresh();
+}
+function buttons(){ $("undo").disabled = !undoStack.length; $("redo").disabled = !redoStack.length; }
+function resetHistory(){ undoStack = []; redoStack = []; committed = JSON.stringify(P); buttons(); }
+
+/* ---------- rendering ---------- */
+function image(id){
+  if (!images[id] && assets[id]) { images[id] = new Image(); images[id].onload = draw; images[id].src = assets[id]; }
+  return images[id] && images[id].complete && images[id].width ? images[id] : null;
+}
+
+function box(L){
+  if (L.type !== "text") return [L.w, L.h];
+  g.font = font(L);
+  const lines = L.text.split("\n");
+  return [Math.max(20, ...lines.map(s => g.measureText(s).width)), lines.length * L.size * 1.3];
+}
+const font = L => `${L.italic?"italic ":""}${L.bold?"bold ":""}${L.size}px ${L.font}`;
+
+function drawLayer(L){
+  if (T < L.start || T > L.end) return;
+  const t = T - L.start;
+  let x = value(L.x, t), y = value(L.y, t), s = value(L.scale, t), r = value(L.rot, t), o = value(L.opacity, t), typed = 1;
+  for (const [anim, u] of [[L.inAnim, t / L.animTime], [L.outAnim, (L.end - T) / L.animTime]]) {
+    if (anim === "none" || u >= 1) continue;
+    const q = 1 - EASES["ease out"](Math.max(0, u));
+    if (anim === "typewriter") typed = Math.max(0, u);
+    else o *= 1 - q;
+    if (anim === "slide up") y += 120 * q;
+    if (anim === "slide down") y -= 120 * q;
+    if (anim === "slide left") x += 300 * q;
+    if (anim === "slide right") x -= 300 * q;
+    if (anim === "zoom") s *= 1 - .7 * q;
+    if (anim === "spin") { r += 180 * q; s *= 1 - q; }
+  }
   g.save();
-  g.globalAlpha = p;
-  g.fillStyle = color;
-  g.textAlign = "center";
-  g.textBaseline = "top";
-  let lines;
-  for (;;) {
-    g.font = `${style} ${size}px Georgia, serif`;
-    lines = wrap(text, 900);
-    if (size <= 24 || (lines.length <= 4 && lines.every(l => g.measureText(l).width <= 900))) break;
-    size -= 4;
+  g.translate(x, y); g.rotate(r * Math.PI / 180); g.scale(s, s);
+  g.globalAlpha = clamp(o, 0, 1);
+  g.globalCompositeOperation = L.blend;
+  if (L.blur) g.filter = `blur(${L.blur}px)`;
+  if (L.glow) { g.shadowColor = L.color || L.strokeColor; g.shadowBlur = L.glow; }
+  else if (L.shadow) { g.shadowColor = "#000000cc"; g.shadowBlur = L.shadow; g.shadowOffsetY = L.shadow / 2; }
+  g.fillStyle = L.color || "transparent"; g.strokeStyle = L.strokeColor; g.lineWidth = L.stroke; g.lineJoin = "round";
+  if (L.type === "text") {
+    g.font = font(L); g.textAlign = "center"; g.textBaseline = "middle";
+    const lines = L.text.split("\n"), lh = L.size * 1.3;
+    let left = Math.ceil(Array.from(L.text).length * typed);
+    lines.forEach((line, i) => {
+      const chars = Array.from(line), shown = typed < 1 ? chars.slice(0, Math.max(0, left)).join("") : line;
+      left -= chars.length;
+      const ly = (i - (lines.length - 1) / 2) * lh;
+      if (L.stroke) g.strokeText(shown, 0, ly);
+      g.fillText(shown, 0, ly);
+    });
+  } else {
+    const [w, h] = [L.w, L.h];
+    g.beginPath();
+    if (L.type === "ellipse" || (L.type === "image" && L.round)) g.ellipse(0, 0, w/2, h/2, 0, 0, 7);
+    else if (L.type === "star") {
+      for (let i = 0; i < 10; i++) { const a = i * Math.PI / 5 - Math.PI / 2, q = i % 2 ? .22 : .5; g.lineTo(Math.cos(a)*w*q, Math.sin(a)*h*q); }
+      g.closePath();
+    } else g.rect(-w/2, -h/2, w, h);
+    const im = L.type === "image" && image(L.asset);
+    if (im) {
+      const k = Math.max(w / im.width, h / im.height);
+      g.save(); g.clip(); g.drawImage(im, -im.width*k/2, -im.height*k/2, im.width*k, im.height*k); g.restore();
+    } else if (L.color) g.fill();
+    if (L.stroke) g.stroke();
   }
-  for (const l of lines) { g.fillText(l, 540, y + (1 - p) * 60, 900); y += size * 1.3; }
   g.restore();
-  return y;
 }
 
-function particles(t, th){
-  for (let i = 0; i < 70; i++) {
-    const x = (i * 157.31) % 1080 + Math.sin(t * 1.3 + i) * 30;
-    const y = ((i * 271.9) + t * (60 + (i % 7) * 18)) % 2000 - 40;
-    g.save();
-    g.translate(x, y);
-    g.rotate(t * (1 + i % 3) + i);
-    g.globalAlpha = 0.55;
-    g.fillStyle = th.bits[i % th.bits.length];
-    if (card.template === "birthday") g.fillRect(-9, -5, 18, 10);
-    else { g.beginPath(); g.ellipse(0, 0, 11, 5, 0, 0, 7); g.fill(); }
+function particles(){
+  if (P.particles === "none") return;
+  for (let i = 0; i < 60; i++) {
+    const x = (i * 104.9) % W + Math.sin(T * 1.3 + i) * 22;
+    const y = ((i * 181.3) + T * (45 + (i % 7) * 12)) % (H + 80) - 40;
+    g.save(); g.translate(x, y); g.rotate(T * (1 + i % 3) + i); g.globalAlpha = .6;
+    g.fillStyle = i % 3 ? P.particleColor : "#ffffff";
+    if (P.particles === "confetti") g.fillRect(-6, -3, 12, 7);
+    else { g.beginPath(); g.ellipse(0, 0, P.particles === "snow" ? 4 : 8, 4, 0, 0, 7); g.fill(); }
     g.restore();
   }
 }
 
-function draw(now){
-  const t = (now - start) / 1000, th = THEMES[card.template];
-  const grad = g.createLinearGradient(0, 0, 0, 1920);
-  grad.addColorStop(0, th.bg[0]); grad.addColorStop(1, th.bg[1]);
-  g.fillStyle = grad; g.fillRect(0, 0, 1080, 1920);
-  particles(t, th);
+function draw(){
+  const bg = g.createLinearGradient(0, 0, 0, H);
+  bg.addColorStop(0, P.bg1); bg.addColorStop(1, P.bg2);
+  g.fillStyle = bg; g.fillRect(0, 0, W, H);
+  particles();
+  P.layers.forEach(drawLayer);
+  const L = layer();
+  if (L && !playing && !recording && T >= L.start && T <= L.end) {
+    const [w, h] = box(L), t = T - L.start, s = value(L.scale, t);
+    g.save(); g.translate(value(L.x, t), value(L.y, t)); g.rotate(value(L.rot, t) * Math.PI / 180);
+    g.strokeStyle = "#ff5c8a"; g.lineWidth = 2; g.setLineDash([10, 8]); g.strokeRect(-w*s/2, -h*s/2, w*s, h*s); g.restore();
+  }
+  $("time").textContent = `${T.toFixed(2)} / ${P.duration.toFixed(1)} s`;
+  $("head").style.left = 72 + (T / P.duration) * ($("timeline").clientWidth - 72) + "px";
+}
 
-  // frame that draws itself
-  g.strokeStyle = th.accent; g.lineWidth = 6;
-  const len = 2 * (1000 + 1840);
-  g.setLineDash([len]); g.lineDashOffset = len * (1 - ease(t / 2));
-  g.strokeRect(40, 40, 1000, 1840);
-  g.setLineDash([]);
+/* ---------- playback ---------- */
+function setTime(t){ T = clamp(t, 0, P.duration); draw(); }
+function pause(){
+  if (!playing) return;
+  playing = false; audio.pause(); $("play").textContent = "Play"; draw(); panel();
+}
+function play(){
+  if (playing) return pause();
+  if (T >= P.duration - .05) T = 0;
+  playing = true; last = performance.now(); $("play").textContent = "Pause";
+  if (P.music) { audio.currentTime = audio.duration ? T % audio.duration : 0; audio.play().catch(() => {}); }
+  requestAnimationFrame(tick);
+}
+function tick(now){
+  if (!playing) return;
+  T += (now - last) / 1000; last = now;
+  if (T >= P.duration) { T = P.duration; if (!recording) { draw(); return pause(); } }
+  draw();
+  requestAnimationFrame(tick);
+}
+function loadMusic(){
+  const src = P.music ? assets[P.music] : "";
+  if (audio.dataset.id !== P.music) { audio.dataset.id = P.music; if (src) audio.src = src; else audio.removeAttribute("src"); }
+}
 
-  let y = 130;
-  y = block(card.heading, y, 76, th.accent, t, 0.3, "italic") + 40;
-  if (photoImg) {
-    const p = ease((t - 0.8) / 1), r = 240 * p;
-    if (r > 0) {
-      const s = Math.max(2 * r / photoImg.width, 2 * r / photoImg.height);
-      g.save();
-      g.beginPath(); g.arc(540, y + 240, r, 0, 7); g.clip();
-      g.drawImage(photoImg, 540 - photoImg.width * s / 2, y + 240 - photoImg.height * s / 2, photoImg.width * s, photoImg.height * s);
-      g.restore();
-      g.beginPath(); g.arc(540, y + 240, r, 0, 7); g.stroke();
+/* ---------- timeline ---------- */
+function timeline(){
+  const d = P.duration;
+  $("ruler").innerHTML = "";
+  for (let i = 0; i < d; i += Math.ceil(d / 8)) {
+    const s = document.createElement("span"); s.style.left = i / d * 100 + "%"; s.textContent = i + "s"; $("ruler").append(s);
+  }
+  $("tracks").innerHTML = "";
+  // top-most layer first, like a layer stack
+  [...P.layers].reverse().forEach(L => {
+    const row = document.createElement("div"); row.className = "track" + (L.id === sel ? " sel" : ""); row.dataset.id = L.id;
+    row.innerHTML = '<div class="name"></div><div class="lane"><div class="clip"><i class="l"></i><i class="r"></i></div></div>';
+    row.firstChild.textContent = L.type === "text" ? L.text : L.name;
+    row.firstChild.onclick = () => select(L.id);
+    const lane = row.lastChild, clip = lane.firstChild;
+    const place = () => { clip.style.left = L.start / d * 100 + "%"; clip.style.width = (L.end - L.start) / d * 100 + "%"; };
+    place();
+    for (const name in PROPS) for (const k of L[name].k) {
+      const m = document.createElement("div"); m.className = "kf"; m.style.left = (L.start + k.t) / d * 100 + "%"; lane.append(m);
     }
-    y += 540;
-  } else y += 380;
-  y = block(card.names, y, 104, th.text, t, 1.4, "bold") + 30;
-  y = block(card.message, y, 46, th.text, t, 2.2, "normal") + 60;
-  y = block(card.date, y, 54, th.accent, t, 3.0, "bold") + 10;
-  y = block(card.time, y, 50, th.text, t, 3.4, "normal") + 30;
-  block(card.venue, y, 46, th.text, t, 3.9, "normal");
+    clip.onpointerdown = e => {
+      const mode = e.target.className, x0 = e.clientX, s0 = L.start, e0 = L.end, width = lane.clientWidth;
+      clip.setPointerCapture(e.pointerId);
+      clip.onpointermove = m => {
+        const dt = +((m.clientX - x0) / width * d).toFixed(1);
+        if (mode === "l") L.start = +clamp(s0 + dt, 0, e0 - .2).toFixed(2);
+        else if (mode === "r") L.end = +clamp(e0 + dt, s0 + .2, d).toFixed(2);
+        else { L.start = +clamp(s0 + dt, 0, d - (e0 - s0)).toFixed(2); L.end = +(L.start + e0 - s0).toFixed(2); }
+        place(); draw();
+      };
+      clip.onpointerup = clip.onpointercancel = () => { clip.onpointermove = null; commit(); select(L.id); };
+    };
+    $("tracks").append(row);
+  });
 }
-function loop(now){ draw(now); requestAnimationFrame(loop); }
-
-/* ---------- .mrm format ---------- */
-const serialize = () => JSON.stringify({format:"mrm-invite", version:1, ...card});
-
-// A .mrm file may come from anyone, so only known fields of the right type are kept.
-function parse(text){
-  const d = JSON.parse(text);
-  if (!d || d.format !== "mrm-invite" || d.version !== 1) throw new Error("bad format");
-  const out = {template: d.template === "birthday" ? "birthday" : "wedding"};
-  for (const [k, max] of Object.entries(FIELDS)) out[k] = typeof d[k] === "string" ? d[k].slice(0, max) : "";
-  out.photo = /^data:image\/(jpeg|png|webp);base64,/.test(d.photo) ? d.photo : "";
-  out.music = /^data:audio\/[\w.+-]+;base64,/.test(d.music) ? d.music : "";
-  return out;
+function scrub(e){
+  const r = $("ruler").getBoundingClientRect();
+  pause(); setTime((e.clientX - r.left) / r.width * P.duration);
 }
+$("ruler").onpointerdown = e => { $("ruler").setPointerCapture(e.pointerId); scrub(e); $("ruler").onpointermove = scrub; };
+$("ruler").onpointerup = $("ruler").onpointercancel = () => { $("ruler").onpointermove = null; panel(); };
 
-function openText(text){
-  try { card = parse(text); }
-  catch (e) { status("This is not a valid MRM Invite file."); return; }
-  fillForm(); loadMedia(); replay(); status("Card opened.");
+/* ---------- property panel ---------- */
+function field(label, control){
+  const d = document.createElement("div"); d.className = "f";
+  const s = document.createElement("span"); s.textContent = label;
+  d.append(s, control); $("panel").append(d); return d;
 }
+function input(label, type, val, set, attrs = {}){
+  const el = document.createElement(type === "textarea" ? "textarea" : "input");
+  if (type !== "textarea") el.type = type;
+  Object.assign(el, attrs);
+  if (type === "checkbox") el.checked = val; else el.value = val;
+  const row = field(label, el);
+  let out;
+  if (type === "range") { out = document.createElement("b"); out.textContent = +(+val).toFixed(2); row.append(out); }
+  el.oninput = () => {
+    set(type === "checkbox" ? el.checked : type === "range" || type === "number" ? +el.value : el.value);
+    if (out) out.textContent = +(+el.value).toFixed(2);
+    draw();
+  };
+  el.onchange = () => { commit(); timeline(); if (tab === "move") panel(); draw(); };
+  return row;
+}
+function choose(label, options, val, set){
+  const el = document.createElement("select");
+  for (const o of options) el.add(new Option(o, o));
+  el.value = val;
+  el.onchange = () => { set(el.value); commit(); refresh(); };
+  field(label, el);
+}
+function actions(list){
+  const bar = document.createElement("div"); bar.className = "bar";
+  for (const [label, fn] of list) { const b = document.createElement("button"); b.textContent = label; b.onclick = fn; bar.append(b); }
+  $("panel").append(bar);
+}
+const act = fn => () => { fn(); commit(); refresh(); };
 
-const fileName = () => (card.names.replace(/[^\p{L}\p{N} _-]/gu, "").trim() || "invitation") + ".mrm";
+function panel(){
+  $("panel").innerHTML = "";
+  for (const b of $("tabs").children) b.classList.toggle("on", b.dataset.tab === tab);
+  if (tab === "project") return projectPanel();
+  const L = layer();
+  if (!L) { $("panel").textContent = "Tap a layer in the timeline, or add one."; return; }
+  if (tab === "layer") {
+    if (L.type === "text") {
+      input("Text", "textarea", L.text, v => L.text = v.slice(0, 300), {rows:2});
+      choose("Font", FONTS, L.font, v => L.font = v);
+      input("Size", "range", L.size, v => L.size = v, {min:12, max:200});
+      input("Bold", "checkbox", L.bold, v => L.bold = v);
+      input("Italic", "checkbox", L.italic, v => L.italic = v);
+    } else {
+      input("Width", "range", L.w, v => L.w = v, {min:10, max:1440});
+      input("Height", "range", L.h, v => L.h = v, {min:10, max:1440});
+      if (L.type === "image") input("Circle crop", "checkbox", L.round, v => L.round = v);
+    }
+    if (L.type !== "image") {
+      input("Color", "color", L.color || "#ffffff", v => L.color = v);
+      if (L.type !== "text") input("Filled", "checkbox", !!L.color, v => L.color = v ? "#ffffff" : "");
+    }
+    input("Starts (s)", "number", L.start, v => L.start = clamp(v, 0, L.end - .2), {step:.1});
+    input("Ends (s)", "number", L.end, v => L.end = clamp(v, L.start + .2, P.duration), {step:.1});
+    const i = P.layers.indexOf(L);
+    const swap = j => { if (j >= 0 && j < P.layers.length) [P.layers[i], P.layers[j]] = [P.layers[j], P.layers[i]]; };
+    actions([["Duplicate", act(() => { const c = JSON.parse(JSON.stringify(L)); c.id = uid(); c.y.v += 40; c.y.k.forEach(k => k.v += 40); P.layers.splice(i + 1, 0, c); sel = c.id; })],
+      ["Bring up", act(() => swap(i + 1))], ["Send down", act(() => swap(i - 1))],
+      ["Delete", act(() => { P.layers.splice(i, 1); sel = ""; })]]);
+  } else if (tab === "move") {
+    const t = localTime(L);
+    for (const name in PROPS) {
+      const [min, max, , step] = PROPS[name], p = L[name], k = keyAt(p, t);
+      const row = input(PROP_NAMES[name], "range", value(p, t), v => { pause(); setProp(L, name, v); }, {min, max, step});
+      const b = document.createElement("button"); b.textContent = k ? "◆" : "◇"; b.title = "Keyframe " + PROP_NAMES[name];
+      if (k) b.className = "on";
+      b.onclick = act(() => toggleKey(L, name)); row.append(b);
+      if (k) choose("Easing", Object.keys(EASES), k.e, v => k.e = v);
+    }
+    const times = [...new Set(Object.keys(PROPS).flatMap(n => L[n].k.map(k => +(L.start + k.t).toFixed(2))))].sort((a, b) => a - b);
+    const go = x => () => { if (x !== undefined) { pause(); setTime(x); panel(); } };
+    actions([["‹ Previous key", go([...times].reverse().find(x => x < T - .05))], ["Next key ›", go(times.find(x => x > T + .05))]]);
+    const hint = document.createElement("p"); hint.textContent = "Tap ◇ to add a keyframe, move the time, then change the value. Drag the preview to move; use two fingers to scale and rotate.";
+    $("panel").append(hint);
+  } else {
+    choose("In animation", ANIMS.filter(a => a !== "typewriter" || L.type === "text"), L.inAnim, v => L.inAnim = v);
+    choose("Out animation", ANIMS.filter(a => a !== "typewriter" || L.type === "text"), L.outAnim, v => L.outAnim = v);
+    input("Anim time", "range", L.animTime, v => L.animTime = v, {min:.1, max:3, step:.1});
+    choose("Blend", BLENDS, L.blend, v => L.blend = v);
+    input("Outline", "range", L.stroke, v => L.stroke = v, {min:0, max:30});
+    input("Outline color", "color", L.strokeColor, v => L.strokeColor = v);
+    input("Shadow", "range", L.shadow, v => L.shadow = v, {min:0, max:60});
+    input("Glow", "range", L.glow, v => L.glow = v, {min:0, max:60});
+    input("Blur", "range", L.blur, v => L.blur = v, {min:0, max:30});
+  }
+}
+function projectPanel(){
+  choose("New from", ["choose…","wedding","birthday","blank"], "choose…", v => {
+    if (v === "choose…") return;
+    P = template(v); sel = P.layers[2]?.id || ""; T = Math.min(7, P.duration);
+  });
+  input("Card name", "text", P.name, v => P.name = v.slice(0, 60));
+  input("Length (s)", "number", P.duration, v => {
+    const old = P.duration; P.duration = clamp(v || old, 3, 60);
+    for (const L of P.layers) { if (L.end >= old || L.end > P.duration) L.end = P.duration; L.start = Math.min(L.start, L.end - .2); }
+    T = Math.min(T, P.duration);
+  }, {min:3, max:60});
+  input("Top color", "color", P.bg1, v => P.bg1 = v);
+  input("Bottom color", "color", P.bg2, v => P.bg2 = v);
+  choose("Particles", ["none","petals","confetti","snow"], P.particles, v => P.particles = v);
+  input("Particle color", "color", P.particleColor, v => P.particleColor = v);
+  if (P.music) actions([["Remove music", act(() => P.music = "")]]);
+}
+function select(id){ sel = id; if (tab === "project") tab = "layer"; const L = layer(); if (L && (T < L.start || T > L.end)) T = Math.min(L.end, L.start + L.animTime); refresh(); }
+function refresh(){ loadMusic(); timeline(); panel(); buttons(); draw(); }
+for (const b of $("tabs").children) b.onclick = () => { tab = b.dataset.tab; panel(); };
 
-/* ---------- controls ---------- */
+/* ---------- gestures on the preview ---------- */
+const pointers = new Map();
+let gesture = null;
+const point = e => { // canvas coordinates, allowing for object-fit letterboxing
+  const r = cv.getBoundingClientRect(), k = Math.min(r.width / W, r.height / H);
+  return [(e.clientX - r.left - (r.width - W*k)/2) / k, (e.clientY - r.top - (r.height - H*k)/2) / k];
+};
+function hit([px, py]){
+  return [...P.layers].reverse().find(L => {
+    if (T < L.start || T > L.end) return false;
+    const t = T - L.start, s = value(L.scale, t), a = -value(L.rot, t) * Math.PI / 180, [w, h] = box(L);
+    const dx = px - value(L.x, t), dy = py - value(L.y, t);
+    const x = dx*Math.cos(a) - dy*Math.sin(a), y = dx*Math.sin(a) + dy*Math.cos(a);
+    if (Math.abs(x) > w*s/2 || Math.abs(y) > h*s/2) return false;
+    // a hollow frame is only hit on its edge
+    return L.type !== "rect" || L.color || Math.abs(x) > w*s/2 - 30 || Math.abs(y) > h*s/2 - 30;
+  });
+}
+function beginGesture(){
+  const L = layer(); if (!L || !pointers.size) { gesture = null; return; }
+  const [a, b] = [...pointers.values()], t = localTime(L);
+  gesture = {L, a, b, x:value(L.x, t), y:value(L.y, t), s:value(L.scale, t), r:value(L.rot, t)};
+}
+cv.onpointerdown = e => {
+  pause(); cv.setPointerCapture(e.pointerId);
+  const p = point(e);
+  if (!pointers.size) { const L = hit(p); if (L) sel = L.id; else if (!layer()) return; timeline(); panel(); draw(); }
+  pointers.set(e.pointerId, p); beginGesture();
+};
+cv.onpointermove = e => {
+  if (!pointers.has(e.pointerId)) return;
+  pointers.set(e.pointerId, point(e));
+  if (!gesture) return;
+  const {L, a, b} = gesture, [c, d] = [...pointers.values()];
+  if (b && d) {
+    const ang = (p, q) => Math.atan2(q[1]-p[1], q[0]-p[0]) * 180 / Math.PI, len = (p, q) => Math.hypot(q[0]-p[0], q[1]-p[1]);
+    setProp(L, "scale", gesture.s * len(c, d) / (len(a, b) || 1));
+    setProp(L, "rot", gesture.r + ang(c, d) - ang(a, b));
+  } else {
+    if (Math.hypot(c[0]-a[0], c[1]-a[1]) < 6 && !gesture.moved) return;
+    gesture.moved = true;
+    setProp(L, "x", gesture.x + c[0] - a[0]); setProp(L, "y", gesture.y + c[1] - a[1]);
+  }
+  draw();
+};
+cv.onpointerup = cv.onpointercancel = e => {
+  pointers.delete(e.pointerId); commit(); beginGesture(); if (!pointers.size) { timeline(); panel(); }
+};
+
+/* ---------- media ---------- */
 const readFile = (file, how) => new Promise((ok, no) => {
   const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r[how](file);
 });
+function addLayer(type, extra){
+  const L = newLayer(type, {start:Math.min(+T.toFixed(1), P.duration - 1), end:P.duration, ...extra});
+  P.layers.push(L); tab = "layer"; T = Math.min(L.end, L.start + L.animTime); sel = L.id; commit(); refresh();
+}
+for (const b of document.querySelectorAll("[data-add]")) b.onclick = () => {
+  pause();
+  const type = b.dataset.add;
+  if (type === "image") return $("imageInput").click();
+  addLayer(type, type === "text" ? {name:"Text"} : {color:"#f2c76e"});
+};
+$("imageInput").onchange = async e => {
+  const f = e.target.files[0]; e.target.value = "";
+  if (!f) return;
+  try {
+    const url = await readFile(f, "readAsDataURL"), im = new Image();
+    await new Promise((ok, no) => { im.onload = ok; im.onerror = no; im.src = url; });
+    const k = Math.min(1, 1440 / Math.max(im.width, im.height));
+    const c = document.createElement("canvas"); c.width = Math.round(im.width*k); c.height = Math.round(im.height*k);
+    c.getContext("2d").drawImage(im, 0, 0, c.width, c.height);
+    const id = uid(); assets[id] = c.toDataURL(f.type === "image/png" ? "image/png" : "image/jpeg", .88);
+    const fit = Math.min(1, 440 / Math.max(c.width, c.height));
+    addLayer("image", {name:"Image", asset:id, w:Math.round(c.width*fit), h:Math.round(c.height*fit)});
+    status("Image added.");
+  } catch (err) { status("Could not read that image."); }
+};
+$("addMusic").onclick = () => $("musicInput").click();
+$("musicInput").onchange = async e => {
+  const f = e.target.files[0]; e.target.value = "";
+  if (!f) return;
+  if (f.size > MAX_MUSIC) return status("Music file is larger than 30 MB.");
+  const url = await readFile(f, "readAsDataURL");
+  if (!url.startsWith("data:audio/")) return status("That is not an audio file.");
+  pause(); const id = uid(); assets[id] = url; P.music = id; commit(); refresh(); status("Music added.");
+};
 
-async function shrinkPhoto(file){
-  const url = await readFile(file, "readAsDataURL");
-  const im = new Image();
-  await new Promise((ok, no) => { im.onload = ok; im.onerror = no; im.src = url; });
-  const s = Math.min(1, 900 / Math.max(im.width, im.height));
-  const c = document.createElement("canvas");
-  c.width = Math.round(im.width * s); c.height = Math.round(im.height * s);
-  c.getContext("2d").drawImage(im, 0, 0, c.width, c.height);
-  return c.toDataURL("image/jpeg", 0.85);
+/* ---------- .mrm format ---------- */
+function serialize(){
+  const used = new Set([P.music, ...P.layers.map(l => l.asset)]);
+  return JSON.stringify({format:"mrm-invite", version:2, project:P,
+    assets:Object.fromEntries(Object.entries(assets).filter(([k]) => used.has(k)))});
 }
 
-$("template").onchange = e => {
-  card = {...card, ...DEFAULTS[e.target.value], template:e.target.value};
-  fillForm(); replay();
-};
-for (const k of Object.keys(FIELDS)) $(k).oninput = e => { card[k] = e.target.value; };
+// A .mrm file may come from anyone: rebuild it from known fields with checked types and ranges.
+function parse(text){
+  const d = JSON.parse(text);
+  if (!d || d.format !== "mrm-invite") throw new Error("bad format");
+  if (d.version === 1) return fromV1(d);
+  if (d.version !== 2 || !d.project || !Array.isArray(d.project.layers)) throw new Error("bad version");
+  const num = (v, a, b, def) => Number.isFinite(v) ? clamp(v, a, b) : def;
+  const str = (v, max, def = "") => typeof v === "string" ? v.slice(0, max) : def;
+  const color = (v, def) => /^#[0-9a-f]{6}$/i.test(v) ? v : def;
+  const one = (v, list, def) => list.includes(v) ? v : def;
+  const found = {};
+  for (const [k, v] of Object.entries(d.assets || {}))
+    if (/^i[a-z0-9]{1,30}$/.test(k) && typeof v === "string" && /^data:(image\/(jpeg|png|webp)|audio\/[\w.+-]+);base64,/.test(v)) found[k] = v;
+  const s = d.project, base = template("blank");
+  const duration = num(s.duration, 3, 60, 8);
+  const p = {name:str(s.name, 60, "Invitation"), duration, bg1:color(s.bg1, base.bg1), bg2:color(s.bg2, base.bg2),
+    particles:one(s.particles, ["none","petals","confetti","snow"], "none"), particleColor:color(s.particleColor, base.particleColor),
+    music:found[s.music]?.startsWith("data:audio/") ? s.music : "", layers:[]};
+  for (const l of s.layers.slice(0, 100)) {
+    if (!l || !TYPES.includes(l.type)) continue;
+    const L = newLayer(l.type);
+    if (/^i[a-z0-9]{1,30}$/.test(l.id) && !p.layers.some(o => o.id === l.id)) L.id = l.id;
+    Object.assign(L, {name:str(l.name, 40, l.type), text:str(l.text, 300), font:one(l.font, FONTS, "serif"), size:num(l.size, 12, 200, 64),
+      bold:!!l.bold, italic:!!l.italic, round:!!l.round, color:color(l.color, ""), strokeColor:color(l.strokeColor, "#f2c76e"),
+      w:num(l.w, 10, 1440, 240), h:num(l.h, 10, 1440, 240), stroke:num(l.stroke, 0, 30, 0), shadow:num(l.shadow, 0, 60, 0),
+      glow:num(l.glow, 0, 60, 0), blur:num(l.blur, 0, 30, 0), blend:one(l.blend, BLENDS, "source-over"),
+      inAnim:one(l.inAnim, ANIMS, "none"), outAnim:one(l.outAnim, ANIMS, "none"), animTime:num(l.animTime, .1, 3, .8),
+      asset:found[l.asset]?.startsWith("data:image/") ? l.asset : "", end:num(l.end, .2, duration, duration)});
+    L.start = num(l.start, 0, L.end - .2, 0);
+    for (const n in PROPS) {
+      const [a, b, def] = PROPS[n], src = l[n] || {};
+      L[n] = {v:num(src.v, a, b, def), k:(Array.isArray(src.k) ? src.k : []).slice(0, 200)
+        .filter(k => k && Number.isFinite(k.t) && Number.isFinite(k.v))
+        .map(k => ({t:clamp(k.t, 0, duration), v:clamp(k.v, a, b), e:Object.keys(EASES).includes(k.e) ? k.e : "linear"}))
+        .sort((x, y) => x.t - y.t)};
+    }
+    p.layers.push(L);
+  }
+  return {project:p, assets:found};
+}
 
-$("photo").onchange = async e => {
-  const f = e.target.files[0]; e.target.value = "";
-  if (!f) return;
-  try { card.photo = await shrinkPhoto(f); loadMedia(); replay(); status("Photo added."); }
-  catch (err) { status("Could not read that image."); }
-};
-$("music").onchange = async e => {
-  const f = e.target.files[0]; e.target.value = "";
-  if (!f) return;
-  if (f.size > 5 * 1024 * 1024) { status("Music file is larger than 5 MB."); return; }
-  const url = await readFile(f, "readAsDataURL");
-  if (!url.startsWith("data:audio/")) { status("That is not an audio file."); return; }
-  card.music = url; loadMedia(); replay(); status("Music added.");
-};
-$("noPhoto").onclick = () => { card.photo = ""; loadMedia(); status("Photo removed."); };
-$("noMusic").onclick = () => { card.music = ""; loadMedia(); status("Music removed."); };
-$("replay").onclick = replay;
+// Cards saved by the first version of the app.
+function fromV1(d){
+  const p = template(d.template === "birthday" ? "birthday" : "wedding"), found = {};
+  for (const [key, name] of [["heading","Heading"],["names","Names"],["message","Message"],["date","Date"],["time","Time"],["venue","Venue"]])
+    if (typeof d[key] === "string") p.layers.find(l => l.name === name).text = d[key].slice(0, 160);
+  if (/^data:image\/(jpeg|png|webp);base64,/.test(d.photo)) {
+    found.iphoto = d.photo; p.layers.push(newLayer("image", {name:"Photo", asset:"iphoto", w:240, h:240, round:true, y:prop(330), inAnim:"zoom"}));
+  }
+  if (/^data:audio\/[\w.+-]+;base64,/.test(d.music)) { found.imusic = d.music; p.music = "imusic"; }
+  return {project:p, assets:found};
+}
+
+function openText(text){
+  let r;
+  try { r = parse(text); }
+  catch (e) { return status("This is not a valid MRM Invite file."); }
+  pause(); P = r.project; assets = r.assets; for (const k in images) delete images[k];
+  audio.dataset.id = "none"; sel = ""; T = 0; resetHistory(); refresh(); play(); status("Card opened.");
+}
+
+/* ---------- save, share, video ---------- */
+const fileName = ext => (P.name.replace(/[^\p{L}\p{N} _-]/gu, "").trim() || "invitation") + ext;
+
+// Large files cross to Android in pieces.
+async function deliver(blob, name, action){
+  if (native) {
+    native.beginFile(name);
+    const step = 384 * 1024; // a multiple of 3, so each piece is valid base64 by itself
+    for (let i = 0; i < blob.size; i += step) {
+      const url = await readFile(blob.slice(i, i + step), "readAsDataURL");
+      native.appendFile(url.slice(url.lastIndexOf(",") + 1));
+    }
+    native.finishFile(action, blob.type.split(";")[0]);
+  } else {
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }
+}
+function mrm(action){
+  const blob = new Blob([serialize()], {type:"application/octet-stream"});
+  if (blob.size > MAX_FILE) return status("Card is larger than 80 MB. Use smaller images or music.");
+  deliver(blob, fileName(".mrm"), action);
+  if (!native) status("File downloaded.");
+}
+$("save").onclick = () => mrm("save");
+$("share").onclick = () => mrm("share");
+
+async function exportVideo(){
+  if (recording) return;
+  if (!window.MediaRecorder || !cv.captureStream) return status("This phone cannot record video. Update Android System WebView.");
+  const type = ["video/mp4;codecs=avc1.42E01F,mp4a.40.2", "video/mp4", "video/webm;codecs=vp8,opus", "video/webm"].find(t => MediaRecorder.isTypeSupported(t));
+  if (!type) return status("No supported video format on this phone.");
+  pause(); recording = true; document.body.style.pointerEvents = "none";
+  status("Recording video. Keep the app open…");
+  let ctx;
+  try {
+    const stream = cv.captureStream(30);
+    if (P.music) {
+      ctx = new AudioContext(); await ctx.resume();
+      const out = ctx.createMediaStreamDestination(), src = ctx.createBufferSource();
+      src.buffer = await ctx.decodeAudioData(await (await dataBlob(assets[P.music])).arrayBuffer());
+      src.loop = true; src.connect(out); src.start();
+      out.stream.getAudioTracks().forEach(t => stream.addTrack(t));
+    }
+    const rec = new MediaRecorder(stream, {mimeType:type, videoBitsPerSecond:6e6}), chunks = [];
+    rec.ondataavailable = e => e.data.size && chunks.push(e.data);
+    const stopped = new Promise(ok => rec.onstop = ok);
+    T = 0; draw(); rec.start(500);
+    playing = true; last = performance.now(); requestAnimationFrame(tick);
+    await new Promise(ok => setTimeout(ok, P.duration * 1000 + 150));
+    rec.stop(); await stopped;
+    const blob = new Blob(chunks, {type:type.split(";")[0]});
+    await deliver(blob, fileName(blob.type.includes("mp4") ? ".mp4" : ".webm"), "video");
+    status("Video ready.");
+  } catch (e) { status("Video export failed: " + e.message); }
+  playing = false; recording = false; document.body.style.pointerEvents = "";
+  if (ctx) ctx.close();
+  refresh();
+}
+// The page's security policy blocks fetch(), so data URLs are decoded here.
+async function dataBlob(url){
+  const bin = atob(url.slice(url.indexOf(",") + 1)), bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes]);
+}
+$("video").onclick = exportVideo;
 
 $("open").onclick = () => native ? native.pickFile() : $("mrmInput").click();
 $("mrmInput").onchange = async e => {
   const f = e.target.files[0]; e.target.value = "";
   if (f) openText(await readFile(f, "readAsText"));
 };
-
-function download(){
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([serialize()], {type:"application/octet-stream"}));
-  a.download = fileName(); a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-}
-$("save").onclick = () => native ? native.saveFile(fileName(), serialize()) : download();
-$("share").onclick = () => native ? native.shareFile(fileName(), serialize())
-  : (download(), status("File downloaded. Attach it in WhatsApp."));
+$("play").onclick = play;
+$("undo").onclick = () => { pause(); history_(undoStack, redoStack); };
+$("redo").onclick = () => { pause(); history_(redoStack, undoStack); };
 
 // Called by the Android app when a .mrm file is opened from another app.
 function checkIncoming(){
@@ -256,8 +680,8 @@ function checkIncoming(){
   const text = native.takePending();
   if (text) openText(text);
 }
-
-fillForm(); loadMedia(); requestAnimationFrame(loop); checkIncoming();
+onresize = draw;
+refresh(); checkIncoming();
 </script>
 </body>
 </html>
