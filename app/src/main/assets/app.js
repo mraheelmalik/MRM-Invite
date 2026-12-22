@@ -5,7 +5,8 @@ const card = $("card");
 
 let screen = "home", P = newProject(), assets = {}, draftId = "";
 let T = 0, playing = false, last = 0, recording = false, sel = "", pps = 60;
-let dock = "", tab = "Shape", fxIndex = 0, keyProp = null;
+let dock = "", tab = "Shape", fxIndex = 0, active = "", curveOpen = false, moveTab = "Position";
+let props = []; // animatable controls in the open panel
 let undoStack = [], redoStack = [], committed = "", saveTimer = 0;
 const audio = new Audio(); audio.loop = true;
 
@@ -19,6 +20,30 @@ function h(tag, props = {}, ...children){
   return e;
 }
 const button = (label, onclick, props = {}) => h("button", {type:"button", textContent:label, onclick, ...props});
+
+/* ---------- icons (our own, drawn as SVG paths) ---------- */
+const ICONS = {
+  back:"M19 12H5M11 6l-6 6 6 6", close:"M6 6l12 12M18 6L6 18", plus:"M12 5v14M5 12h14", more:"M5 12h.01M12 12h.01M19 12h.01",
+  trash:"M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13", gear:"M12 9a3 3 0 100 6 3 3 0 000-6zM12 3v3M12 18v3M3 12h3M18 12h3M6 6l2 2M16 16l2 2M6 18l2-2M16 8l2-2",
+  share:"M19 13v6H5V5h6M14 4h6v6M20 4l-9 9", undo:"M9 7L4 12l5 5M4 12h10a6 6 0 016 6", redo:"M15 7l5 5-5 5M20 12H10a6 6 0 00-6 6",
+  start:"M5 5v14M20 12H9M14 7l-5 5 5 5", end:"M19 5v14M4 12h11M10 7l5 5-5 5", play:"M8 5l11 7-11 7z", pause:"M8 5v14M16 5v14",
+  copy:"M9 9h11v11H9zM15 5H5v10M4 17v4M2 19h4", zoom:"M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5M8 8h8v8H8z",
+  eye:"M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 100 6 3 3 0 000-6z", eyeoff:"M3 3l18 18M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z",
+  key:"M12 3l7 9-7 9-7-9zM12 9v6M9 12h6", curve:"M4 20C14 20 10 4 20 4M4 4v.01M20 20v.01",
+  trimStart:"M14 5h-3v14h3M18 5v14M3 8v.01M3 12v.01M3 16v.01M7 12v.01", split:"M12 3v18M4 6h4v12H4M20 6h-4v12h4", trimEnd:"M10 5h3v14h-3M6 5v14M21 8v.01M21 12v.01M21 16v.01M17 12v.01",
+  edit:"M4 20l4-1L19 8l-3-3L5 16zM14 7l3 3", fill:"M5 11l7-7 7 7-7 7zM5 11h14M20 16c2 3 2 4 0 4s-2-1 0-4",
+  border:"M4 4h16v16H4zM8 8h8v8H8z", blend:"M12 3l9 5-9 5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5", move:"M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3",
+  star:"M12 3l2.7 5.8 6.3.7-4.7 4.3 1.3 6.2L12 16.8 6.4 20l1.3-6.2L3 9.5l6.3-.7z", fx:"M12 3v6M12 15v6M3 12h6M15 12h6M6 6l4 4M14 14l4 4M6 18l4-4M14 10l4-4",
+  up:"M12 19V5M6 11l6-6 6 6", down:"M12 5v14M6 13l6 6 6-6", search:"M11 4a7 7 0 100 14 7 7 0 000-14zM16 16l5 5"
+};
+const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${ICONS[name]}"/></svg>`;
+const iconButton = (name, label, onclick, props = {}) => {
+  const b = h("button", {type:"button", title:label, onclick, ...props});
+  b.innerHTML = icon(name); b.setAttribute("aria-label", label);
+  return b;
+};
+for (const el of document.querySelectorAll("[data-icon]")) el.innerHTML = icon(el.dataset.icon);
+const playIcon = () => { $("play").innerHTML = $("viewPlay").innerHTML = icon(playing ? "pause" : "play"); };
 
 /* ---------- drafts and history ---------- */
 function thumbnail(){
@@ -45,7 +70,7 @@ function commit(){
 function travel(from, to){
   if (!from.length) return;
   pause(); to.push(committed); committed = from.pop(); P = JSON.parse(committed);
-  keyProp = null; refresh(); changed();
+  refresh(); changed();
 }
 const act = fn => () => { pause(); fn(); commit(); refresh(); };
 
@@ -89,7 +114,7 @@ function edit(id, project, media){
 }
 
 function sheet(...content){ $("sheet").replaceChildren(...content); $("shade").hidden = false; }
-function closeSheet(){ $("shade").hidden = true; }
+function closeSheet(){ $("shade").hidden = true; $("sheet").classList.remove("full"); }
 $("shade").onclick = e => { if (e.target === $("shade")) closeSheet(); };
 
 function field(parent, label, control){
@@ -160,14 +185,14 @@ function loadMusic(){
 }
 function pause(){
   if (!playing) return;
-  playing = false; audio.pause(); $("play").textContent = $("viewPlay").textContent = "▶"; draw();
+  playing = false; audio.pause(); playIcon(); draw();
   if (screen === "editor") renderDock();
 }
 function play(){
   if (playing) return pause();
   if (T >= P.duration - .05) T = 0;
   loadMusic();
-  playing = true; last = performance.now(); $("play").textContent = $("viewPlay").textContent = "❚❚";
+  playing = true; last = performance.now(); playIcon();
   if (P.music) { audio.currentTime = audio.duration ? T % audio.duration : 0; audio.play().catch(() => {}); }
   requestAnimationFrame(tick);
 }
@@ -185,6 +210,10 @@ const clock = s => [s / 60, s % 60, (s % 1) * P.fps].map(v => String(Math.floor(
 function positions(){
   const mid = $("timeline").clientWidth / 2;
   $("clock").textContent = clock(T);
+  // ruler: one long tick each second, short ticks in between
+  const x = mid - T * pps;
+  $("ruler").style.backgroundSize = `${pps}px 14px, ${pps / 10}px 6px`;
+  $("ruler").style.backgroundPosition = `${x}px 0, ${x}px 0`;
   $("line").style.top = $("timeline").offsetTop + "px"; $("line").style.height = $("timeline").offsetHeight + "px";
   for (const clip of $("tracks").querySelectorAll(".clip")) {
     const L = P.layers.find(l => l.id === clip.dataset.id), start = L ? L.start : 0, end = L ? L.end : P.duration;
@@ -195,13 +224,16 @@ function positions(){
 function timeline(){
   const rows = [...P.layers].reverse().map(L => {
     const clip = h("div", {className:"clip" + (L.id === sel ? " sel" : "")},
-      h("span", {textContent:(L.hidden ? "🚫 " : "") + (L.type === "text" ? L.text : L.name)}), h("i", {className:"l"}), h("i", {className:"r"}));
+      h("span", {textContent:L.type === "text" ? L.text : L.name}), h("i", {className:"l"}), h("i", {className:"r"}));
     clip.dataset.id = L.id;
     const all = [...Object.keys(TRANSFORM).map(n => L[n]), ...L.fx.flatMap(f => Object.values(f.p))];
     for (const t of new Set(all.flatMap(p => p.k.map(k => k.t)))) {
       const m = h("div", {className:"kf"}); m.style.left = t * pps + "px"; clip.append(m);
     }
-    return h("div", {className:"row"}, clip);
+    const eye = iconButton(L.hidden ? "eyeoff" : "eye", "Show or hide " + L.name, act(() => L.hidden = !L.hidden), {className:"eye"});
+    const dot = h("i"); dot.style.background = L.type === "image" ? "#8a8fa8" : L.fill === "none" ? L.strokeColor : L.color;
+    eye.append(dot);
+    return h("div", {className:"row"}, clip, eye);
   });
   if (P.music) { const clip = h("div", {className:"clip audio", textContent:"♪ Music (tap to remove)"}); clip.dataset.id = "music"; rows.push(h("div", {className:"row"}, clip)); }
   $("tracks").replaceChildren(...rows);
@@ -210,6 +242,7 @@ function timeline(){
 const touches = new Map();
 let drag = null;
 $("timeline").onpointerdown = e => {
+  if (e.target.closest(".eye")) return;
   const clip = e.target.closest(".clip");
   $("timeline").setPointerCapture(e.pointerId);
   touches.set(e.pointerId, e.clientX);
@@ -250,59 +283,87 @@ $("timeline").onpointerup = $("timeline").onpointercancel = e => {
 
 /* ---------- selection and dock ---------- */
 function select(id){
-  sel = id; dock = ""; keyProp = null; fxIndex = 0;
+  sel = id; dock = ""; active = ""; curveOpen = false; fxIndex = 0;
   const L = layer();
   if (L && (T < L.start || T > L.end)) T = L.start + Math.min(1, (L.end - L.start) / 2);
   refresh();
 }
-function open_(name){ dock = name; keyProp = null; renderDock(); }
+function open_(name){ dock = name; active = ""; curveOpen = false; renderDock(); }
 function buttons(){
   $("undo").disabled = !undoStack.length; $("redo").disabled = !redoStack.length; $("copy").disabled = !layer();
 }
 function refresh(){ loadMusic(); timeline(); renderDock(); buttons(); draw(); }
 
 function renderDock(){
-  const box_ = $("dock"), L = layer(), scroll = box_.scrollTop;
+  const box_ = $("dock"), L = layer(), scroll = $("dockBody")?.scrollTop || 0;
   if (dock !== "add" && !L) dock = "";
   box_.hidden = !dock && !L;
+  box_.classList.toggle("panel", !!(L && dock && dock !== "add"));
   $("fab").hidden = !!(dock || L);
+  layerBar(L);
   box_.replaceChildren();
+  props = [];
   if (dock === "add") addPanel(box_);
+  else if (L && !dock) layerTools(box_, L);
   else if (L) {
-    if (!dock) layerTools(box_, L);
-    else {
-      box_.append(h("div", {className:"head"}, button("←", () => open_("")), h("b", {textContent:dock})));
-      const body = h("div", {className:"body"});
-      box_.append(body);
-      panels[dock](body, L);
-      box_.scrollTop = scroll;
-    }
+    const side = h("div", {className:"side"}), body = h("div", {className:"body", id:"dockBody"});
+    box_.append(side, body);
+    panels[dock](body, L);
+    sideBar(side, body, L);
+    body.scrollTop = scroll;
   }
   positions();
 }
-
-function layerTools(parent, L){
-  const i = P.layers.indexOf(L);
-  const head = h("div", {className:"head"}, button("←", () => select("")), h("b", {textContent:L.name}),
-    button(L.hidden ? "Show" : "Hide", act(() => L.hidden = !L.hidden)),
-    button("↑", act(() => { if (i < P.layers.length - 1) [P.layers[i], P.layers[i+1]] = [P.layers[i+1], P.layers[i]]; })),
-    button("↓", act(() => { if (i > 0) [P.layers[i], P.layers[i-1]] = [P.layers[i-1], P.layers[i]]; })),
-    button("🗑", act(() => { P.layers.splice(i, 1); sel = ""; })));
-  const tool = (icon, label, fn) => h("button", {onclick:fn}, h("span", {textContent:icon}), label);
-  const inside = () => T > L.start + .05 && T < L.end - .05;
-  const grid = h("div", {className:"tools"},
-    tool("⇥|", "Trim start", () => inside() ? act(() => trim(L, T - L.start))() : status("Move the playhead inside the layer.")),
-    tool("]|[", "Split", () => inside() ? act(() => split(L))() : status("Move the playhead inside the layer.")),
-    tool("|⇤", "Trim end", () => inside() ? act(() => L.end = +T.toFixed(2))() : status("Move the playhead inside the layer.")),
-    tool("✎", L.type === "text" ? "Edit Text" : "Size & Shape", () => open_("Edit")),
-    tool("🎨", "Color & Fill", () => open_("Color & Fill")),
-    tool("▣", "Border & Shadow", () => open_("Border & Shadow")),
-    tool("◎", "Blending & Opacity", () => open_("Blending & Opacity")),
-    tool("✥", "Move & Transform", () => open_("Move & Transform")),
-    tool("★", "Presets", () => open_("Presets")),
-    tool("✳", "Effects", () => open_("Effects")));
-  parent.append(head, grid);
+// The top bar turns into the layer's own bar while a layer is selected.
+function layerBar(L){
+  $("projectBar").hidden = !!L; $("layerBar").hidden = !L;
+  if (!L) return;
+  const i = P.layers.indexOf(L), back = dock && dock !== "add";
+  const swapWith = j => act(() => { if (P.layers[j]) [P.layers[i], P.layers[j]] = [P.layers[j], P.layers[i]]; });
+  const title = back ? h("b", {textContent:dock}) : h("input", {value:L.name, maxLength:40, onchange:e => act(() => L.name = e.target.value.trim() || L.type)()});
+  const menu = () => sheet(h("h3", {textContent:L.name}), ...[["Bring forward", swapWith(i + 1)], ["Send backward", swapWith(i - 1)],
+    [L.hidden ? "Show layer" : "Hide layer", act(() => L.hidden = !L.hidden)]].map(([label, fn]) => button(label, () => { closeSheet(); fn(); }, {className:"big"})));
+  $("layerBar").replaceChildren(iconButton("back", "Back", () => back ? open_("") : select("")), title,
+    iconButton("copy", "Duplicate", () => $("copy").onclick()),
+    iconButton("trash", "Delete layer", act(() => { P.layers.splice(i, 1); sel = ""; })),
+    iconButton("more", "More", menu));
 }
+function layerTools(parent, L){
+  const tool = (name, label, fn) => { const b = h("button", {type:"button", onclick:fn, title:label}); b.innerHTML = icon(name) + `<span>${label}</span>`; return b; };
+  const cut = fn => () => T > L.start + .05 && T < L.end - .05 ? act(fn)() : status("Move the playhead inside the layer.");
+  const row = (cls, ...items) => parent.append(h("div", {className:"tools " + cls}, ...items));
+  row("cuts",
+    tool("trimStart", "Trim start", cut(() => trim(L, T - L.start))),
+    tool("split", "Split", cut(() => split(L))),
+    tool("trimEnd", "Trim end", cut(() => L.end = +T.toFixed(2))));
+  row("main",
+    tool("fill", "Color & Fill", () => open_("Color & Fill")),
+    tool("border", "Border & Shadow", () => open_("Border & Shadow")),
+    tool("blend", "Blending & Opacity", () => open_("Blending & Opacity")));
+  row("more",
+    tool("move", "Move & Transform", () => open_("Move & Transform")),
+    tool("edit", L.type === "text" ? "Edit Text" : "Size & Shape", () => open_("Edit")),
+    tool("star", "Presets", () => open_("Presets")),
+    tool("fx", "Effects", () => open_("Effects")));
+}
+function sideBar(side, body, L){
+  side.append(iconButton("back", "Close panel", () => open_("")));
+  if (!props.length) return;
+  const now = props.find(c => c.id === active) || props[0];
+  active = now.id;
+  for (const c of props) c.tag.classList.toggle("on", c === now);
+  const p = now.p, t = local(L), k = keyAt(p, t);
+  side.append(
+    iconButton("key", "Keyframe", act(() => {
+      if (k) { p.v = k.v; p.k.splice(p.k.indexOf(k), 1); }
+      else addKey(p, t, value(p, t));
+    }), {className:k ? "on" : ""}),
+    iconButton("curve", "Curve", () => { curveOpen = !curveOpen; renderDock(); }, {className:curveOpen ? "on" : "", disabled:p.k.length < 2}),
+    iconButton("more", "Reset " + now.label, () => sheet(h("h3", {textContent:now.label}),
+      button("Reset value and keyframes", () => { closeSheet(); act(() => { p.k = []; p.v = now.def; })(); }, {className:"big"}))));
+  if (curveOpen && p.k.length > 1) { const holder = h("div"); body.prepend(holder); curveEditor(holder, p, t); }
+}
+
 // Removes the first `cut` seconds of a layer and keeps its animation in step.
 function trim(L, cut){
   const all = [...Object.keys(TRANSFORM).map(n => L[n]), ...L.fx.flatMap(f => Object.values(f.p))];
@@ -321,28 +382,42 @@ function split(L){
 }
 
 /* ---------- property controls ---------- */
+// A ruler that is dragged sideways. The green line stays put and the ticks move under it.
+function ruler(parent, label, val, min, max, set, done){
+  const range = max - min, step = range <= 10 ? .01 : range <= 100 ? .1 : 1, perPixel = range / (range <= 10 ? 500 : range <= 100 ? 600 : 900);
+  const round = v => +clamp(Math.round(v / step) * step, min, max).toFixed(2);
+  let now = +val;
+  const strip = h("div", {className:"strip"}), tag = h("button", {type:"button", className:"tag", textContent:label});
+  const num = h("input", {type:"number", className:"num", step, min, max, value:round(now)});
+  strip.setAttribute("role", "slider"); strip.setAttribute("aria-label", label);
+  const paintStrip = () => { strip.style.backgroundPositionX = `calc(50% - ${now / perPixel}px)`; };
+  const apply = v => { now = round(v); pause(); set(now); num.value = now; paintStrip(); draw(); };
+  let drag = null;
+  strip.onpointerdown = e => { strip.setPointerCapture(e.pointerId); drag = {x:e.clientX, v:now, moved:false}; };
+  strip.onpointermove = e => {
+    if (!drag || (!drag.moved && Math.abs(e.clientX - drag.x) < 3)) return;
+    drag.moved = true;
+    apply(drag.v - (e.clientX - drag.x) * perPixel);
+  };
+  strip.onpointerup = strip.onpointercancel = () => { const moved = drag?.moved; drag = null; if (moved) done(); };
+  num.onchange = () => { apply(num.value === "" ? now : +num.value); done(); };
+  paintStrip();
+  const row = h("div", {className:"ruler-row"}, tag, strip, num);
+  parent.append(row);
+  return tag;
+}
 function slider(parent, label, val, min, max, set, done = commit){
-  const step = max - min <= 10 ? .01 : 1, out = h("b", {textContent:+(+val).toFixed(2)});
-  const el = h("input", {type:"range", min, max, step, value:val});
-  el.oninput = () => { pause(); set(+el.value); out.textContent = +(+el.value).toFixed(2); draw(); };
-  el.onchange = () => { done(); timeline(); };
-  const row = field(parent, label, el);
-  row.append(out);
-  return row;
+  return ruler(parent, label, val, min, max, set, () => { done(); timeline(); });
 }
 function colorField(parent, label, val, set){
   field(parent, label, h("input", {type:"color", value:val, oninput:e => { set(e.target.value); draw(); }, onchange:commit}));
 }
-// A slider that records keyframes once the property is animated.
-function animated(parent, L, label, p, min, max){
-  const t = local(L), k = keyAt(p, t);
-  const row = slider(parent, label, value(p, t), min, max, v => p.k.length ? addKey(p, local(L), v) : p.v = v, () => { commit(); renderDock(); });
-  row.append(button(k ? "◆" : "◇", act(() => {
-    if (k) { p.v = k.v; p.k.splice(p.k.indexOf(k), 1); keyProp = null; }
-    else addKey(p, t, value(p, t));
-  }), {className:k ? "on" : "", title:"Keyframe " + label}));
-  if (p.k.length > 1) row.append(button("∿", () => { keyProp = keyProp === p ? null : p; renderDock(); }, {className:keyProp === p ? "on" : "", title:"Curve " + label}));
-  if (keyProp === p && p.k.length > 1) curveEditor(parent, p, t);
+// A ruler that records keyframes once the property is animated.
+function animated(parent, L, label, p, min, max, def, id = label){
+  const tag = slider(parent, label, value(p, local(L)), min, max, v => p.k.length ? addKey(p, local(L), v) : p.v = v, () => { commit(); renderDock(); });
+  tag.onclick = () => { active = id; renderDock(); };
+  if (p.k.length) tag.append(h("small", {textContent:" ◆"}));
+  props.push({id, label, p, tag, def});
 }
 // Edits the speed curve between the keyframe before the playhead and the next one.
 function curveEditor(parent, p, t){
@@ -405,46 +480,84 @@ const panels = {
     slider(el, "Shadow", L.shadow, 0, 60, v => L.shadow = v);
   },
   "Blending & Opacity"(el, L){
-    animated(el, L, "Opacity", L.opacity, 0, 1);
+    animated(el, L, "Opacity", L.opacity, 0, 1, 1);
     choose(el, "Blend", BLENDS, L.blend, v => act(() => L.blend = v)());
   },
   "Move & Transform"(el, L){
-    for (const [n, [label, min, max]] of Object.entries(TRANSFORM)) if (n !== "opacity") animated(el, L, label, L[n], min, max);
-    chips(el, [button("Center", act(() => { for (const n of ["x","y"]) L[n].k.length ? addKey(L[n], local(L), 0) : L[n].v = 0; }))]);
-    el.append(h("small", {textContent:"◇ adds a keyframe at the playhead. Drag the preview to move; two fingers scale and rotate."}));
+    chips(el, ["Position","Scale","Rotation"].map(n => button(n, () => { moveTab = n; active = ""; curveOpen = false; renderDock(); }, {className:moveTab === n ? "on" : ""})));
+    const add = n => animated(el, L, TRANSFORM[n][0].replace("Position ", ""), L[n], TRANSFORM[n][1], TRANSFORM[n][2], TRANSFORM[n][3]);
+    if (moveTab === "Scale") add("scale");
+    else if (moveTab === "Rotation") add("rot");
+    else {
+      add("x"); add("y");
+      const pad = h("div", {className:"pad", textContent:"Drag here to move"});
+      let from = null;
+      pad.onpointerdown = e => { pause(); pad.setPointerCapture(e.pointerId); from = {x:e.clientX, y:e.clientY, px:value(L.x, local(L)), py:value(L.y, local(L))}; };
+      pad.onpointermove = e => { if (!from) return; setTransform(L, "x", from.px + (e.clientX - from.x) * 2); setTransform(L, "y", from.py + (e.clientY - from.y) * 2); draw(); };
+      pad.onpointerup = pad.onpointercancel = () => { from = null; commit(); timeline(); renderDock(); };
+      el.append(pad);
+      chips(el, [button("Center", act(() => { setTransform(L, "x", 0); setTransform(L, "y", 0); }))]);
+    }
   },
   "Presets"(el, L){
     el.append(h("p", {textContent:"A preset adds keyframes that you can edit afterwards."}));
     chips(el, PRESETS.filter(n => n !== "Typewriter" || L.type === "text").map(n => button(n, act(() => { applyPreset(L, n); T = L.start; }))));
   },
   "Effects"(el, L){
-    el.append(button("＋ Add Effect", () => effectBrowser(L), {className:"big"}));
+    el.append(button("＋ Add Effect", () => effectBrowser(L), {className:"addfx"}));
     L.fx.forEach((f, i) => {
-      const def = EFFECTS[f.type];
-      el.append(h("div", {className:"head"}, button((i === fxIndex ? "▼ " : "▶ ") + def.name, () => { fxIndex = i; renderDock(); }), h("b"),
-        button("🗑", act(() => { L.fx.splice(i, 1); fxIndex = 0; keyProp = null; }))));
+      const def = EFFECTS[f.type], cardEl = h("div", {className:"fxcard"});
+      el.append(cardEl);
+      cardEl.append(h("div", {className:"fxhead"}, button((i === fxIndex ? "▼  " : "▶  ") + def.name, () => { fxIndex = i === fxIndex ? -1 : i; active = ""; curveOpen = false; renderDock(); }),
+        iconButton("trash", "Remove " + def.name, act(() => { L.fx.splice(i, 1); fxIndex = 0; active = ""; }))));
       if (i !== fxIndex) return;
-      for (const [n, [min, max]] of Object.entries(def.p)) animated(el, L, n[0].toUpperCase() + n.slice(1), f.p[n], min, max);
-      if (f.type === "chroma") colorField(el, "Key color", f.color, v => f.color = v);
+      for (const [n, [min, max, d]] of Object.entries(def.p)) animated(cardEl, L, n[0].toUpperCase() + n.slice(1), f.p[n], min, max, d);
+      if (f.type === "chroma") colorField(cardEl, "Key color", f.color, v => f.color = v);
     });
   }
 };
+const CATEGORY_COLORS = {Blur:"#3b5bdb", Light:"#e8a317", Color:"#c2367a", Move:"#1c8c6b", Distortion:"#7b52c9", "3D":"#4a5568", Repeat:"#8f3f97", Text:"#2b7fb8"};
+function effectThumb(type){
+  const sample = newProject({ratio:"1:1", bg:"solid", bg1:"#20243a"}), def = EFFECTS[type];
+  const L = def.only === "text" ? newLayer("text", {text:"Abc", size:260, bold:true}) : newLayer("shape", {shape:"heart", w:420, h:420, color:"#d4f53c", color2:"#ff5c8a", fill:"gradient"});
+  const fx = newEffect(type);
+  if (type === "progress") fx.p.end.v = 66;
+  if (type === "chroma") { L.fill = "solid"; L.stroke = 30; }
+  else L.fx.push(fx);
+  sample.layers.push(L);
+  const full = document.createElement("canvas"), small = h("canvas", {width:120, height:120});
+  render(full, sample, {}, .13);
+  small.getContext("2d").drawImage(full, 0, 0, 120, 120);
+  return small;
+}
 function effectBrowser(L){
-  const form = h("div", {}, h("h3", {textContent:"Effect Browser"}));
+  pause();
   const list = Object.entries(EFFECTS).filter(([, d]) => !d.only || d.only === L.type);
-  for (const cat of new Set(list.map(([, d]) => d.cat))) {
-    form.append(h("p", {textContent:cat}), h("div", {className:"chips"}, ...list.filter(([, d]) => d.cat === cat).map(([type, d]) =>
-      button(d.name, () => {
-        closeSheet();
-        if (L.fx.length >= 12) return status("A layer can have 12 effects.");
-        act(() => {
-          const fx = newEffect(type);
-          if (type === "progress") { addKey(fx.p.end, 0, 0, CURVES.Linear); addKey(fx.p.end, Math.min(2, L.end - L.start), 100); }
-          fxIndex = L.fx.push(fx) - 1;
-        })();
-      }))));
-  }
-  sheet(form);
+  let category = "";
+  const results = h("div"), search = h("input", {type:"search", placeholder:"Search effects", className:"search", oninput:() => show_()});
+  const close = () => { $("sheet").classList.remove("full"); closeSheet(); };
+  const addFx = type => () => {
+    close();
+    if (L.fx.length >= 12) return status("A layer can have 12 effects.");
+    act(() => {
+      const fx = newEffect(type);
+      if (type === "progress") { addKey(fx.p.end, 0, 0, CURVES.Linear); addKey(fx.p.end, Math.min(2, L.end - L.start), 100); }
+      fxIndex = L.fx.push(fx) - 1; active = "";
+    })();
+  };
+  const show_ = () => {
+    const q = search.value.trim().toLowerCase();
+    const found = list.filter(([, d]) => q ? d.name.toLowerCase().includes(q) : !category || d.cat === category);
+    const grid = h("div", {className:"fxgrid"}, ...found.map(([type, d]) => h("button", {type:"button", onclick:addFx(type)}, effectThumb(type), h("span", {textContent:d.name}))));
+    const tiles = h("div", {className:"cats"}, ...[...new Set(list.map(([, d]) => d.cat))].map(c => {
+      const b = button(c, () => { category = category === c ? "" : c; search.value = ""; show_(); }, {className:category === c ? "on" : ""});
+      b.style.background = CATEGORY_COLORS[c]; return b;
+    }));
+    results.replaceChildren(grid, ...(q ? [] : [tiles]));
+  };
+  sheet(h("div", {className:"browserHead"}, iconButton("close", "Close", close), h("b", {textContent:"Effect Browser"}), h("span")), search, results);
+  $("sheet").classList.add("full");
+  show_();
 }
 
 /* ---------- add menu ---------- */

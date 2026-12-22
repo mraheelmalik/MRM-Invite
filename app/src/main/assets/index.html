@@ -38,7 +38,9 @@ button:disabled{opacity:.3}
 .transport button{font-size:20px;min-width:40px;height:34px}
 #status{position:absolute;left:8px;right:8px;top:52px;text-align:center;color:#31f5ad;font-size:12px;pointer-events:none;text-shadow:0 0 4px #000;z-index:9}
 #timeline{flex:0 1 150px;min-height:96px;overflow:hidden auto;position:relative;touch-action:pan-y}
-#clock{position:sticky;top:2px;z-index:5;width:max-content;margin:0 auto;background:#2b3045;border-radius:4px;padding:2px 8px;font-variant-numeric:tabular-nums}
+#timehead{position:sticky;top:0;z-index:5;background:#171a26;padding-bottom:2px}
+#ruler{height:14px;background-image:linear-gradient(90deg,#8a8fa8 1px,transparent 1px),linear-gradient(90deg,#555b75 1px,transparent 1px);background-repeat:repeat-x}
+#clock{width:max-content;margin:0 auto;background:#2b3045;border-radius:4px;padding:2px 8px;font-variant-numeric:tabular-nums}
 .row{position:relative;height:34px;margin-top:3px}
 .clip{position:absolute;top:0;bottom:0;background:#2f8fbf;border-radius:5px;overflow:hidden;white-space:nowrap;padding:8px 16px;font-size:12px}
 .clip.sel{background:#3db6f2;color:#08131d;outline:2px solid #31f5ad}
@@ -46,7 +48,7 @@ button:disabled{opacity:.3}
 .clip i{position:absolute;top:0;bottom:0;width:14px;background:#fff9;display:none}.sel i{display:block}
 .clip i.l{left:0}.clip i.r{right:0}
 .kf{position:absolute;bottom:3px;width:8px;height:8px;margin-left:-4px;background:#ffd479;transform:rotate(45deg);pointer-events:none}
-#line{position:absolute;left:50%;top:150px;width:2px;margin-left:-1px;background:#fff;pointer-events:none;z-index:4}
+#line{z-index:6!important;position:absolute;left:50%;top:150px;width:2px;margin-left:-1px;background:#fff;pointer-events:none;z-index:4}
 #fab{position:absolute;right:16px;bottom:18px;width:56px;height:56px;border-radius:50%;border:2px solid #31f5ad;color:#31f5ad;font-size:32px;background:#171a26;z-index:6}
 #dock{flex:0 1 auto;max-height:42%;overflow-y:auto;background:#222638}
 .tools{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;padding:10px}
@@ -80,6 +82,44 @@ button:disabled{opacity:.3}
 .big{display:block;width:100%;text-align:left;background:#fff;border-radius:12px;padding:14px;margin:8px 0}
 .big small{display:block;color:#777}
 input[type=file]{display:none}
+svg{width:22px;height:22px;vertical-align:middle}
+.top b{flex:1;font-size:17px;font-weight:500}
+.clip{background-image:repeating-linear-gradient(90deg,#ffffff14 0 9px,transparent 9px 18px)}
+.clip span{margin-left:30px}
+.eye{position:absolute;left:0;top:3px;height:28px;display:flex;align-items:center;gap:6px;padding:0 10px 0 8px;background:#2b3045;border-radius:0 14px 14px 0;z-index:3}
+.eye svg{width:18px;height:18px}.eye i{width:12px;height:12px;border-radius:50%}
+#fab svg{width:30px;height:30px}
+#dock.panel{display:flex;flex:0 0 40%;max-height:40%;overflow:hidden}
+.side{width:52px;flex:none;display:flex;flex-direction:column;justify-content:space-around;align-items:center;border-right:1px solid #111420;padding:6px 0}
+.side button{width:40px;height:40px;border-radius:8px}.side button.on{color:#31f5ad}
+.panel .body{flex:1;min-width:0;overflow-y:auto;padding:8px}
+.ruler-row{display:flex;gap:6px;margin:6px 0;height:46px}
+.tag{width:86px;flex:none;border-radius:6px;background:#2b3045;font-size:13px}
+.tag.on{background:#12141d;color:#31f5ad}
+.strip{flex:1;min-width:0;position:relative;cursor:ew-resize;touch-action:pan-y;border-radius:6px;background:repeating-linear-gradient(90deg,#6b718c 0 1px,transparent 1px 8px) 50% 50%/80px 60% repeat-x #262a3e}
+.strip::after{content:"";position:absolute;left:50%;top:2px;bottom:2px;width:2px;margin-left:-1px;background:#31f5ad}
+.num{width:62px;flex:none;border:0;border-radius:6px;background:#2b3045;color:inherit;font:inherit;text-align:center;-moz-appearance:textfield}
+.num::-webkit-inner-spin-button{display:none}
+.pad{height:84px;margin:8px 0;border:1px dashed #555b75;border-radius:8px;display:flex;align-items:center;justify-content:center;color:#777e9c;touch-action:none}
+.tools.cuts{grid-template-columns:repeat(3,1fr);padding-bottom:0}.tools.main{grid-template-columns:repeat(3,1fr);padding-bottom:0}
+.tools button svg{display:block;margin:0 auto 4px;width:28px;height:28px;color:#fff}
+.tools button span{display:block;font-size:11px;color:#b9bdd0;margin:0}
+.tools.cuts button span{display:none}.tools.cuts svg{margin:0 auto}
+.addfx{display:block;width:100%;padding:12px;border-radius:8px;background:#2b3045;font-size:15px}
+.fxcard{background:#2b3045;border-radius:8px;margin-top:8px;padding:0 8px 2px}
+.fxhead{display:flex;justify-content:space-between;align-items:center;min-height:42px}
+.fxhead button:first-child{flex:1;text-align:left}
+.fxcard .tag,.fxcard .num{background:#222638}.fxcard .tag.on{background:#12141d}
+#sheet.full{max-height:100%;height:100%;border-radius:0;background:#272c42;color:#f2f3f8}
+.browserHead{display:flex;justify-content:space-between;align-items:center;font-size:18px}
+.browserHead>*{min-width:30px;text-align:center}
+.search{width:100%;margin:12px 0;padding:10px;border-radius:8px;border:0;background:#1b1e2d;color:inherit;font:inherit}
+.fxgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.fxgrid canvas{width:100%;aspect-ratio:1;border-radius:8px;display:block}
+.fxgrid span{display:block;font-size:11px;padding-top:4px}
+.cats{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-top:14px}
+.cats button{padding:24px 4px;font-size:17px;font-weight:700;color:#fff}
+.cats button.on{outline:3px solid #31f5ad;outline-offset:-3px}
 </style>
 </head>
 <body>
@@ -94,26 +134,27 @@ input[type=file]{display:none}
 </section>
 
 <section id="editor" class="screen" hidden>
-  <div class="top">
-    <button id="back" aria-label="Back">←</button><input id="title" maxlength="60" aria-label="Project name">
-    <button id="settings" aria-label="Project settings">⚙</button><button id="export" aria-label="Export">⤴</button>
+  <div class="top" id="projectBar">
+    <button id="back" data-icon="back" aria-label="Back"></button><input id="title" maxlength="60" aria-label="Project name">
+    <button id="settings" data-icon="gear" aria-label="Project settings"></button><button id="export" data-icon="share" aria-label="Export"></button>
   </div>
+  <div class="top" id="layerBar" hidden></div>
   <div id="stage"><canvas id="card"></canvas></div>
   <div class="transport">
-    <button id="undo" aria-label="Undo">↶</button><button id="redo" aria-label="Redo">↷</button>
-    <button id="toStart" aria-label="Start">⇤</button><button id="play" aria-label="Play">▶</button><button id="toEnd" aria-label="End">⇥</button>
-    <button id="copy" aria-label="Duplicate layer">⧉</button><button id="zoom" aria-label="Zoom timeline">⛶</button>
+    <button id="undo" data-icon="undo" aria-label="Undo"></button><button id="redo" data-icon="redo" aria-label="Redo"></button>
+    <button id="toStart" data-icon="start" aria-label="Start"></button><button id="play" data-icon="play" aria-label="Play"></button><button id="toEnd" data-icon="end" aria-label="End"></button>
+    <button id="copy" data-icon="copy" aria-label="Duplicate layer"></button><button id="zoom" data-icon="zoom" aria-label="Zoom timeline"></button>
   </div>
-  <div id="timeline"><div id="clock"></div><div id="tracks"></div></div>
+  <div id="timeline"><div id="timehead"><div id="ruler"></div><div id="clock"></div></div><div id="tracks"></div></div>
   <div id="line"></div>
-  <button id="fab" aria-label="Add">＋</button>
+  <button id="fab" data-icon="plus" aria-label="Add"></button>
   <div id="dock" hidden></div>
 </section>
 
 <section id="viewer" class="screen" hidden>
-  <div class="top"><button id="viewBack" aria-label="Back">←</button><input id="viewTitle" readonly aria-label="Card name"></div>
+  <div class="top"><button id="viewBack" data-icon="back" aria-label="Back"></button><input id="viewTitle" readonly aria-label="Card name"></div>
   <div id="viewStage"><canvas id="viewCard"></canvas></div>
-  <div class="transport"><button id="viewPlay" aria-label="Play">▶</button><button id="viewReplay" aria-label="Replay">↻</button></div>
+  <div class="transport"><button id="viewPlay" data-icon="play" aria-label="Play"></button><button id="viewReplay" aria-label="Replay">↻</button></div>
 </section>
 
 <div id="status" role="status"></div>
