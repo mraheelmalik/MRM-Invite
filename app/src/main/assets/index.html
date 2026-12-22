@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; media-src data:">
+<title>MRM Invite</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#14121c;color:#f3f0fa;font:16px system-ui,sans-serif}
+main{max-width:520px;margin:0 auto;padding:12px}
+h1{font-size:20px;margin:4px 0 12px}
+canvas{display:block;width:100%;max-height:70vh;object-fit:contain;border-radius:14px;background:#000}
+.row{display:flex;gap:8px;margin:10px 0}
+button{flex:1;padding:12px 6px;border:0;border-radius:10px;background:#6c4cf1;color:#fff;font:600 15px system-ui}
+button.alt{background:#2c2840}
+label{display:block;margin:10px 0 4px;font-size:13px;color:#b9b3d1}
+input,select,textarea{width:100%;padding:10px;border-radius:8px;border:1px solid #3a3554;background:#1e1b2b;color:inherit;font:inherit}
+#status{min-height:20px;color:#ffd479;font-size:14px}
+</style>
+</head>
+<body>
+<main>
+<h1>MRM Invite</h1>
+<canvas id="card" width="1080" height="1920"></canvas>
+<div class="row">
+  <button id="replay" class="alt">Replay</button>
+  <button id="open" class="alt">Open .mrm</button>
+</div>
+<div class="row">
+  <button id="save">Save .mrm</button>
+  <button id="share">Share .mrm</button>
+</div>
+<div id="status" role="status"></div>
+
+<label for="template">Template</label>
+<select id="template"><option value="wedding">Wedding</option><option value="birthday">Birthday</option></select>
+<label for="heading">Heading</label><input id="heading" maxlength="60">
+<label for="names">Name(s)</label><input id="names" maxlength="60">
+<label for="message">Message</label><textarea id="message" rows="2" maxlength="160"></textarea>
+<label for="date">Date</label><input id="date" maxlength="40">
+<label for="time">Time</label><input id="time" maxlength="40">
+<label for="venue">Venue</label><textarea id="venue" rows="2" maxlength="120"></textarea>
+<label for="photo">Photo (optional)</label><input id="photo" type="file" accept="image/*">
+<label for="music">Music (optional, up to 5 MB)</label><input id="music" type="file" accept="audio/*">
+<div class="row">
+  <button id="noPhoto" class="alt">Remove photo</button>
+  <button id="noMusic" class="alt">Remove music</button>
+</div>
+<input id="mrmInput" type="file" hidden>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const cv = $("card"), g = cv.getContext("2d");
+const native = window.Android || null;
+const FIELDS = {heading:60, names:60, message:160, date:40, time:40, venue:120};
+const DEFAULTS = {
+  wedding:{heading:"Wedding Invitation", names:"Ali & Sara", message:"Together with our families, we invite you to celebrate with us.", date:"Saturday, 20 February 2027", time:"7:00 PM", venue:"Royal Garden Hall, Lahore"},
+  birthday:{heading:"Birthday Party", names:"Hamza turns 7", message:"Come join the fun, games and cake!", date:"Sunday, 14 March 2027", time:"5:00 PM", venue:"House 12, Model Town"}
+};
+const THEMES = {
+  wedding:{bg:["#2a0f1d","#6e2440"], accent:"#f2c76e", text:"#fff6ea", bits:["#f2c76e","#ffd9e1","#ffffff"]},
+  birthday:{bg:["#10204f","#4b2a8c"], accent:"#ffd23f", text:"#ffffff", bits:["#ff5c8a","#3ee0c5","#ffd23f","#7ab6ff"]}
+};
+let card = {template:"wedding", ...DEFAULTS.wedding, photo:"", music:""};
+let photoImg = null, audio = null, start = performance.now();
+
+const status = t => { $("status").textContent = t; };
+
+function fillForm(){ for (const k of ["template", ...Object.keys(FIELDS)]) $(k).value = card[k]; }
+
+function loadMedia(){
+  photoImg = null;
+  if (card.photo) { const im = new Image(); im.onload = () => { photoImg = im; }; im.src = card.photo; }
+  if (audio) audio.pause();
+  audio = card.music ? new Audio(card.music) : null;
+  if (audio) audio.loop = true;
+}
+
+function replay(){
+  start = performance.now();
+  if (audio) { audio.currentTime = 0; audio.play().catch(() => status("Tap Replay to play music.")); }
+}
+
+/* ---------- drawing ---------- */
+const clamp = v => Math.max(0, Math.min(1, v));
+const ease = v => 1 - Math.pow(1 - clamp(v), 3);
+
+function wrap(text, width){
+  const out = [];
+  for (const para of text.split("\n")) {
+    let line = "";
+    for (const word of para.split(/\s+/)) {
+      const test = line ? line + " " + word : word;
+      if (line && g.measureText(test).width > width) { out.push(line); line = word; } else line = test;
+    }
+    out.push(line);
+  }
+  return out;
+}
+
+// Draws wrapped, centred text that slides up and fades in. Returns the next free y.
+function block(text, y, size, color, t, delay, style){
+  if (!text) return y;
+  const p = ease((t - delay) / 0.9);
+  g.save();
+  g.globalAlpha = p;
+  g.fillStyle = color;
+  g.textAlign = "center";
+  g.textBaseline = "top";
+  let lines;
+  for (;;) {
+    g.font = `${style} ${size}px Georgia, serif`;
+    lines = wrap(text, 900);
+    if (size <= 24 || (lines.length <= 4 && lines.every(l => g.measureText(l).width <= 900))) break;
+    size -= 4;
+  }
+  for (const l of lines) { g.fillText(l, 540, y + (1 - p) * 60, 900); y += size * 1.3; }
+  g.restore();
+  return y;
+}
+
+function particles(t, th){
+  for (let i = 0; i < 70; i++) {
+    const x = (i * 157.31) % 1080 + Math.sin(t * 1.3 + i) * 30;
+    const y = ((i * 271.9) + t * (60 + (i % 7) * 18)) % 2000 - 40;
+    g.save();
+    g.translate(x, y);
+    g.rotate(t * (1 + i % 3) + i);
+    g.globalAlpha = 0.55;
+    g.fillStyle = th.bits[i % th.bits.length];
+    if (card.template === "birthday") g.fillRect(-9, -5, 18, 10);
+    else { g.beginPath(); g.ellipse(0, 0, 11, 5, 0, 0, 7); g.fill(); }
+    g.restore();
+  }
+}
+
+function draw(now){
+  const t = (now - start) / 1000, th = THEMES[card.template];
+  const grad = g.createLinearGradient(0, 0, 0, 1920);
+  grad.addColorStop(0, th.bg[0]); grad.addColorStop(1, th.bg[1]);
+  g.fillStyle = grad; g.fillRect(0, 0, 1080, 1920);
+  particles(t, th);
+
+  // frame that draws itself
+  g.strokeStyle = th.accent; g.lineWidth = 6;
+  const len = 2 * (1000 + 1840);
+  g.setLineDash([len]); g.lineDashOffset = len * (1 - ease(t / 2));
+  g.strokeRect(40, 40, 1000, 1840);
+  g.setLineDash([]);
+
+  let y = 130;
+  y = block(card.heading, y, 76, th.accent, t, 0.3, "italic") + 40;
+  if (photoImg) {
+    const p = ease((t - 0.8) / 1), r = 240 * p;
+    if (r > 0) {
+      const s = Math.max(2 * r / photoImg.width, 2 * r / photoImg.height);
+      g.save();
+      g.beginPath(); g.arc(540, y + 240, r, 0, 7); g.clip();
+      g.drawImage(photoImg, 540 - photoImg.width * s / 2, y + 240 - photoImg.height * s / 2, photoImg.width * s, photoImg.height * s);
+      g.restore();
+      g.beginPath(); g.arc(540, y + 240, r, 0, 7); g.stroke();
+    }
+    y += 540;
+  } else y += 380;
+  y = block(card.names, y, 104, th.text, t, 1.4, "bold") + 30;
+  y = block(card.message, y, 46, th.text, t, 2.2, "normal") + 60;
+  y = block(card.date, y, 54, th.accent, t, 3.0, "bold") + 10;
+  y = block(card.time, y, 50, th.text, t, 3.4, "normal") + 30;
+  block(card.venue, y, 46, th.text, t, 3.9, "normal");
+}
+function loop(now){ draw(now); requestAnimationFrame(loop); }
+
+/* ---------- .mrm format ---------- */
+const serialize = () => JSON.stringify({format:"mrm-invite", version:1, ...card});
+
+// A .mrm file may come from anyone, so only known fields of the right type are kept.
+function parse(text){
+  const d = JSON.parse(text);
+  if (!d || d.format !== "mrm-invite" || d.version !== 1) throw new Error("bad format");
+  const out = {template: d.template === "birthday" ? "birthday" : "wedding"};
+  for (const [k, max] of Object.entries(FIELDS)) out[k] = typeof d[k] === "string" ? d[k].slice(0, max) : "";
+  out.photo = /^data:image\/(jpeg|png|webp);base64,/.test(d.photo) ? d.photo : "";
+  out.music = /^data:audio\/[\w.+-]+;base64,/.test(d.music) ? d.music : "";
+  return out;
+}
+
+function openText(text){
+  try { card = parse(text); }
+  catch (e) { status("This is not a valid MRM Invite file."); return; }
+  fillForm(); loadMedia(); replay(); status("Card opened.");
+}
+
+const fileName = () => (card.names.replace(/[^\p{L}\p{N} _-]/gu, "").trim() || "invitation") + ".mrm";
+
+/* ---------- controls ---------- */
+const readFile = (file, how) => new Promise((ok, no) => {
+  const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r[how](file);
+});
+
+async function shrinkPhoto(file){
+  const url = await readFile(file, "readAsDataURL");
+  const im = new Image();
+  await new Promise((ok, no) => { im.onload = ok; im.onerror = no; im.src = url; });
+  const s = Math.min(1, 900 / Math.max(im.width, im.height));
+  const c = document.createElement("canvas");
+  c.width = Math.round(im.width * s); c.height = Math.round(im.height * s);
+  c.getContext("2d").drawImage(im, 0, 0, c.width, c.height);
+  return c.toDataURL("image/jpeg", 0.85);
+}
+
+$("template").onchange = e => {
+  card = {...card, ...DEFAULTS[e.target.value], template:e.target.value};
+  fillForm(); replay();
+};
+for (const k of Object.keys(FIELDS)) $(k).oninput = e => { card[k] = e.target.value; };
+
+$("photo").onchange = async e => {
+  const f = e.target.files[0]; e.target.value = "";
+  if (!f) return;
+  try { card.photo = await shrinkPhoto(f); loadMedia(); replay(); status("Photo added."); }
+  catch (err) { status("Could not read that image."); }
+};
+$("music").onchange = async e => {
+  const f = e.target.files[0]; e.target.value = "";
+  if (!f) return;
+  if (f.size > 5 * 1024 * 1024) { status("Music file is larger than 5 MB."); return; }
+  const url = await readFile(f, "readAsDataURL");
+  if (!url.startsWith("data:audio/")) { status("That is not an audio file."); return; }
+  card.music = url; loadMedia(); replay(); status("Music added.");
+};
+$("noPhoto").onclick = () => { card.photo = ""; loadMedia(); status("Photo removed."); };
+$("noMusic").onclick = () => { card.music = ""; loadMedia(); status("Music removed."); };
+$("replay").onclick = replay;
+
+$("open").onclick = () => native ? native.pickFile() : $("mrmInput").click();
+$("mrmInput").onchange = async e => {
+  const f = e.target.files[0]; e.target.value = "";
+  if (f) openText(await readFile(f, "readAsText"));
+};
+
+function download(){
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([serialize()], {type:"application/octet-stream"}));
+  a.download = fileName(); a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+$("save").onclick = () => native ? native.saveFile(fileName(), serialize()) : download();
+$("share").onclick = () => native ? native.shareFile(fileName(), serialize())
+  : (download(), status("File downloaded. Attach it in WhatsApp."));
+
+// Called by the Android app when a .mrm file is opened from another app.
+function checkIncoming(){
+  if (!native) return;
+  const text = native.takePending();
+  if (text) openText(text);
+}
+
+fillForm(); loadMedia(); requestAnimationFrame(loop); checkIncoming();
+</script>
+</body>
+</html>
