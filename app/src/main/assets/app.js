@@ -34,7 +34,12 @@ const ICONS = {
   edit:"M4 20l4-1L19 8l-3-3L5 16zM14 7l3 3", fill:"M5 11l7-7 7 7-7 7zM5 11h14M20 16c2 3 2 4 0 4s-2-1 0-4",
   border:"M4 4h16v16H4zM8 8h8v8H8z", blend:"M12 3l9 5-9 5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5", move:"M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3",
   star:"M12 3l2.7 5.8 6.3.7-4.7 4.3 1.3 6.2L12 16.8 6.4 20l1.3-6.2L3 9.5l6.3-.7z", fx:"M12 3v6M12 15v6M3 12h6M15 12h6M6 6l4 4M14 14l4 4M6 18l4-4M14 10l4-4",
-  up:"M12 19V5M6 11l6-6 6 6", down:"M12 5v14M6 13l6 6 6-6", search:"M11 4a7 7 0 100 14 7 7 0 000-14zM16 16l5 5"
+  up:"M12 19V5M6 11l6-6 6 6", shapes:"M7 3a4 4 0 100 8 4 4 0 000-8zM17 3l4 8h-8zM3 14h8v7H3zM17 14l4 3.5-4 3.5-4-3.5z",
+  media:"M3 5h18v14H3zM3 17l6-6 5 5 3-3 4 4M15 9v.01", audio:"M9 18V5l11-2v12M9 18a3 3 0 11-6 0 3 3 0 016 0zM20 15a3 3 0 11-6 0 3 3 0 016 0z",
+  template:"M3 4h18v16H3zM3 10h18M10 10v10", text:"M3 19l6-14 6 14M5.5 14h7M16 19v-5a3 3 0 016 0v5M16 17h6", pen:"M3 17c4-9 7-12 9-10s-3 8 0 9 5-7 9-9M3 21h18",
+  frame:"M4 3h16v18H4zM8 7h8v10H8z", badge:"M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6z", ribbon:"M3 7h18l-3 4 3 4H3l3-4z", divider:"M2 12h6M16 12h6M12 8l4 4-4 4-4-4z",
+  leaf:"M5 19C5 9 11 4 20 4c0 9-5 15-15 15zM5 19l9-9", heart:"M12 20C4 14 3 11 3 8.500a4.500 4.500 0 019-1 4.500 4.500 0 019 1c0 2.500-1 5.500-9 11.500z",
+  moment:"M12 3a6 6 0 016 6c0 4-3 7-6 7s-6-3-6-7a6 6 0 016-6zM12 16v2l-2 3", splat:"M12 5a3 3 0 015 3 3 3 0 011 6 3 3 0 01-5 3 3 3 0 01-6-2 3 3 0 01-1-6 3 3 0 016-4zM20 20v.01M4 20v.01", info:"M12 3a9 9 0 100 18 9 9 0 000-18zM12 11v5M12 8v.01", down:"M12 5v14M6 13l6 6 6-6", search:"M11 4a7 7 0 100 14 7 7 0 000-14zM16 16l5 5"
 };
 const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${ICONS[name]}"/></svg>`;
 const iconButton = (name, label, onclick, props = {}) => {
@@ -222,7 +227,7 @@ function positions(){
   }
 }
 function timeline(){
-  const rows = [...P.layers].reverse().map(L => {
+  const rows = [...P.layers].reverse().filter(L => !layer() || L.id === sel).map(L => {
     const clip = h("div", {className:"clip" + (L.id === sel ? " sel" : "")},
       h("span", {dir:"auto", textContent:L.type === "text" ? L.text : L.name}), h("i", {className:"l"}), h("i", {className:"r"}));
     clip.dataset.id = L.id;
@@ -235,7 +240,7 @@ function timeline(){
     eye.append(dot);
     return h("div", {className:"row"}, clip, eye);
   });
-  if (P.music) { const clip = h("div", {className:"clip audio", textContent:"♪ Music (tap to remove)"}); clip.dataset.id = "music"; rows.push(h("div", {className:"row"}, clip)); }
+  if (P.music && !layer()) { const clip = h("div", {className:"clip audio", textContent:"♪ Music (tap to remove)"}); clip.dataset.id = "music"; rows.push(h("div", {className:"row"}, clip)); }
   $("tracks").replaceChildren(...rows);
   positions();
 }
@@ -582,13 +587,19 @@ function elementThumb(id){
   return thumbs[id];
 }
 let phraseGroup = "Bismillah";
+const TAB_ICONS = {Shape:"shapes", Media:"media", Audio:"audio", Borders:"frame", Badges:"badge", Ribbons:"ribbon", Dividers:"divider",
+  "Leaves & Flowers":"leaf", Love:"heart", Moments:"moment", Splatter:"splat", Icons:"info", Template:"template", Text:"text", Calligraphy:"pen"};
 function addPanel(parent){
-  const names = ["Shape", ...ELEMENT_TABS, "Calligraphy", "Media", "Audio", "Text", "Template"];
-  const tabs = h("div", {className:"tabs"}, ...names.map(n => button(n, () => { tab = n; renderDock(); }, {className:tab === n ? "on" : ""})));
+  const pick = name => {
+    const b = h("button", {type:"button", title:name, className:tab === name ? "on" : "", onclick:() => { tab = name; renderDock(); }});
+    b.innerHTML = icon(TAB_ICONS[name]); b.append(h("span", {textContent:name}));
+    return b;
+  };
   const scroll = $("addTabs")?.scrollLeft || 0;
-  tabs.id = "addTabs";
+  const tabs = h("div", {className:"tabs", id:"addTabs"}, ...["Shape","Media","Audio", ...ELEMENT_TABS, "Template"].map(pick));
   const grid = h("div", {className:"grid", id:"addGrid"});
-  parent.append(h("div", {className:"addHead"}, tabs, iconButton("close", "Close", () => open_(""))), grid);
+  const close = iconButton("close", "Close", () => open_(""));
+  parent.append(h("div", {className:"addMain"}, tabs, grid), h("div", {className:"addSide"}, pick("Calligraphy"), pick("Text"), close));
   tabs.scrollLeft = scroll;
   if (tab === "Shape") for (const shape of SHAPES) {
     const c = h("canvas", {width:88, height:88}), g = c.getContext("2d");
