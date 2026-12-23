@@ -124,7 +124,7 @@ function addKey(p, t, v, curve = CURVES.Smooth){
 /* ---------- layers, presets, templates ---------- */
 function newLayer(type, extra = {}){
   const L = {id:uid(), type, name:type, hidden:false, start:0, end:8, text:"Your text", font:"serif", size:64, bold:false, italic:false, align:"center",
-    shape:"square", w:240, h:240, asset:"", fill:"solid", color:"#ffffff", color2:"#f2c76e", alpha:1, gtype:"linear", gx1:0, gy1:-.5, gx2:0, gy2:.5, mids:[], mask:"none", media:"", tinted:false,
+    shape:"square", w:240, h:240, asset:"", fill:"solid", color:"#ffffff", color2:"#f2c76e", alpha:1, gtype:"linear", gx1:0, gy1:-.5, gx2:0, gy2:.5, morph:[], mids:[], mask:"none", media:"", tinted:false,
     stroke:0, strokeColor:"#f2c76e", cap:"round", join:"round", dash:"solid", strokeAlign:"center", startHead:"none", endHead:"none",
     shadow:12, shadowOn:false, shadowColor:"#000000", shadowAlpha:.8, shx:0, shy:6, flipX:false, flipY:false, blend:"source-over", fx:[]};
   for (const k in TRANSFORM) L[k] = prop(TRANSFORM[k][3]);
@@ -161,9 +161,12 @@ function applyPreset(L, name){
   if (name === "Pop") move(L.scale, 0, s, 0, CURVES.Overshoot);
 }
 
+// How loud the music is at a moment, 0 to 1.
+const musicGain = (p, t) => clamp(p.vol * (p.fadeIn ? clamp(t / p.fadeIn, 0, 1) : 1) * (p.fadeOut ? clamp((p.duration - t) / p.fadeOut, 0, 1) : 1), 0, 1);
+
 function newProject(o = {}){
   return {name:"New Project", ratio:"9:16", res:720, fps:30, duration:8, bg:"gradient", bg1:"#2a0f1d", bg2:"#6e2440",
-    particles:"none", particleColor:"#f2c76e", music:"", layers:[], ...o};
+    particles:"none", particleColor:"#f2c76e", music:"", vol:1, fadeIn:0, fadeOut:0, musicStart:0, layers:[], ...o};
 }
 const TEMPLATES = {wedding:"Wedding", birthday:"Birthday", mehndi:"Mehndi"};
 function template(kind){
@@ -201,17 +204,19 @@ function sanitize(s, rawAssets){
   const p = newProject({name:str(s.name, 60, base.name), ratio:one(s.ratio, Object.keys(RATIOS), "9:16"),
     res:one(+s.res, RESOLUTIONS, 720), fps:one(+s.fps, RATES, 30), duration, bg:one(s.bg, FILLS, "gradient"),
     bg1:color(s.bg1, base.bg1), bg2:color(s.bg2, base.bg2), particles:one(s.particles, PARTICLES, "none"),
-    particleColor:color(s.particleColor, base.particleColor), music:assets[s.music]?.startsWith("data:audio/") ? s.music : ""});
+    particleColor:color(s.particleColor, base.particleColor), music:assets[s.music]?.startsWith("data:audio/") ? s.music : "",
+    vol:num(s.vol, 0, 1, 1), fadeIn:num(s.fadeIn, 0, 10, 0), fadeOut:num(s.fadeOut, 0, 10, 0), musicStart:num(s.musicStart, 0, 600, 0)});
   const keys = (src, min, max, def) => ({v:num(src?.v, min, max, def), k:(Array.isArray(src?.k) ? src.k : []).slice(0, 200)
     .filter(k => k && Number.isFinite(+k.t) && Number.isFinite(+k.v))
     .map(k => ({t:clamp(+k.t, 0, 60), v:clamp(+k.v, min, max), h:bool(k.h),
       b:[0,1,2,3].map(i => num(k.b?.[i], i % 2 ? -1 : 0, i % 2 ? 2 : 1, i < 2 ? 0 : 1)), ...easeExtras(k)}))
     .sort((a, b) => a.t - b.t)});
-  let count = 0;
+  let count = 0, camera = false;
   // Layers inside a group keep times counted from the start of the group, which may be negative after a trim.
   const layer = (l, siblings, depth) => {
-    if (!l || !["text","shape","image","group"].includes(l.type) || (l.type === "group" && depth >= 3) || ++count > 300) return;
+    if (!l || !["text","shape","image","group","camera"].includes(l.type) || (l.type === "camera" && (depth || camera)) || (l.type === "group" && depth >= 3) || ++count > 300) return;
     const L = newLayer(l.type);
+    if (l.type === "camera") camera = true;
     if (/^i[a-z0-9]{1,30}$/.test(l.id) && !siblings.some(o => o.id === l.id)) L.id = l.id;
     const low = depth ? -60 : 0, end = num(l.end, low + .1, depth ? 60 : duration, duration);
     Object.assign(L, {name:str(l.name, 40, l.type), hidden:bool(l.hidden), end, start:num(l.start, low, end - .1, Math.max(low, 0)), text:str(l.text, 300),
@@ -241,7 +246,7 @@ function sanitize(s, rawAssets){
       for (const [n, [a, b, d]] of Object.entries(EFFECTS[f.type].p)) fx.p[n] = keys(f.p?.[n], a, b, d);
       L.fx.push(fx);
     }
-    if (L.shape === "path") L.path = cleanPath(l.path);
+    if (L.shape === "path") { L.path = cleanPath(l.path); L.morph = cleanMorph(l.morph); }
     if (L.type === "group") {
       L.children = [];
       for (const child of (Array.isArray(l.children) ? l.children : []).slice(0, 100)) layer(child, L.children, depth + 1);
@@ -250,6 +255,25 @@ function sanitize(s, rawAssets){
   };
   for (const l of s.layers.slice(0, 100)) layer(l, p.layers, 0);
   return {project:p, assets};
+}
+// Keyframes of a drawn shape: the whole set of contours at a moment.
+function cleanMorph(src){
+  let list = src;
+  if (typeof list === "string") try { list = JSON.parse(list); } catch (e) { list = []; }
+  return (Array.isArray(list) ? list : []).slice(0, 30).filter(k => k && Number.isFinite(+k.t))
+    .map(k => ({t:clamp(+k.t, 0, 60), p:cleanPath(k.p)})).filter(k => k.p.length).sort((a, b) => a.t - b.t);
+}
+// The drawn shape at a time counted from the start of its layer. Shapes with the same points blend into each other.
+function pathAt(L, t){
+  const k = L.morph;
+  if (!k.length) return L.path;
+  if (t <= k[0].t) return k[0].p;
+  for (let i = 1; i < k.length; i++) if (t <= k[i].t) {
+    const a = k[i - 1], b = k[i], u = ease({b:CURVES.Smooth}, (t - a.t) / (b.t - a.t || 1));
+    if (a.p.length !== b.p.length || a.p.some((c, n) => c.p.length !== b.p[n].p.length)) return a.p;
+    return a.p.map((c, n) => ({c:c.c, p:c.p.map(([x, y, s], j) => [x + (b.p[n].p[j][0] - x) * u, y + (b.p[n].p[j][1] - y) * u, s])}));
+  }
+  return k.at(-1).p;
 }
 // Extra gradient colours between the two ends.
 function cleanMids(src){
@@ -306,9 +330,9 @@ function toTmrm(p, assets){
   const root = doc.documentElement; root.setAttribute("version", "1");
   const {layers, ...settings} = p, pe = el(root, "project", settings);
   const write = (parent, L) => {
-    const {text, fx, colorKeys, children, path, mids, ...plain} = L;
+    const {text, fx, colorKeys, children, path, mids, morph, ...plain} = L;
     for (const n in TRANSFORM) delete plain[n];
-    const le = el(parent, "layer", {...plain, mids:JSON.stringify(mids), ...(path && {path:JSON.stringify(path)})});
+    const le = el(parent, "layer", {...plain, mids:JSON.stringify(mids), ...(path && {path:JSON.stringify(path), morph:JSON.stringify(morph)})});
     el(le, "text").textContent = clean(text);
     for (const n in TRANSFORM) prop_(le, n, L[n]);
     prop_(le, "colorKeys", L.colorKeys);

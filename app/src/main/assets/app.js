@@ -184,6 +184,19 @@ function settingsSheet(){
   sheet(form);
 }
 
+function musicSheet(){
+  pause();
+  const form = h("div", {}, h("h3", {textContent:"Music"}));
+  slider(form, "Volume", Math.round(P.vol * 100), 0, 100, v => P.vol = v / 100);
+  slider(form, "Fade in", P.fadeIn, 0, 10, v => P.fadeIn = v);
+  slider(form, "Fade out", P.fadeOut, 0, 10, v => P.fadeOut = v);
+  slider(form, "Start from", P.musicStart, 0, 600, v => P.musicStart = v);
+  form.append(h("small", {textContent:"Fades are in seconds. Start from skips that many seconds of the song."}),
+    button("Remove music", () => { closeSheet(); act(() => P.music = "")(); }, {className:"big"}),
+    button("Done", closeSheet, {className:"big"}));
+  sheet(form);
+}
+
 /* ---------- playback ---------- */
 function draw(){
   if (screen === "home") return;
@@ -207,13 +220,14 @@ function play(){
   if (T >= P.duration - .05) T = 0;
   loadMusic();
   playing = true; last = performance.now(); playIcon();
-  if (P.music) { audio.currentTime = audio.duration ? T % audio.duration : 0; audio.play().catch(() => {}); }
+  if (P.music) { const at = P.musicStart + T; audio.currentTime = audio.duration ? at % audio.duration : at; audio.volume = musicGain(P, T); audio.play().catch(() => {}); }
   requestAnimationFrame(tick);
 }
 let drawn = 0;
 function tick(now){
   if (!playing) return;
   T = Math.min(P.duration, T + Math.max(0, now - last) / 1000); last = now;
+  if (P.music) audio.volume = musicGain(P, T);
   if (now - drawn >= 1000 / P.fps - 4 || T >= P.duration) { drawn = now; draw(); }
   if (T >= P.duration && !recording) return pause();
   requestAnimationFrame(tick);
@@ -241,7 +255,7 @@ function timeline(){
       h("span", {dir:"auto", textContent:L.type === "text" ? L.text : L.name}), h("i", {className:"l"}), h("i", {className:"r"}));
     clip.dataset.id = L.id;
     const all = animatable(L);
-    for (const t of new Set(all.flatMap(p => p.k.map(k => k.t)))) {
+    for (const t of new Set([...all.flatMap(p => p.k.map(k => k.t)), ...L.morph.map(k => k.t)])) {
       const m = h("div", {className:"kf"}); m.style.left = t * pps + "px"; clip.append(m);
     }
     const eye = iconButton(L.hidden ? "eyeoff" : "eye", "Show or hide " + L.name, act(() => L.hidden = !L.hidden), {className:"eye"});
@@ -254,7 +268,7 @@ function timeline(){
     }
     return h("div", {className:"row"}, clip, eye);
   });
-  if (P.music && !layer() && !multi) { const clip = h("div", {className:"clip audio", textContent:"♪ Music (tap to remove)"}); clip.dataset.id = "music"; rows.push(h("div", {className:"row"}, clip)); }
+  if (P.music && !layer() && !multi) { const clip = h("div", {className:"clip audio", textContent:"♪ Music (tap to edit)"}); clip.dataset.id = "music"; rows.push(h("div", {className:"row"}, clip)); }
   $("tracks").replaceChildren(...rows);
   positions();
 }
@@ -305,7 +319,7 @@ $("timeline").onpointerup = $("timeline").onpointercancel = e => {
   drag = null;
   if (d.moved) { if (d.mode !== "scrub") { commit(); refresh(); } else renderDock(); return; }
   if (e.type === "pointercancel") return;
-  if (d.clip === "music") return act(() => P.music = "")();
+  if (d.clip === "music") return musicSheet();
   if (multi) { if (d.clip) toggle(d.clip); return; }
   select(d.clip || "");
 };
@@ -373,14 +387,15 @@ function layerBar(L){
   const i = P.layers.indexOf(L), back = dock && dock !== "add";
   const swapWith = j => act(() => { if (P.layers[j]) [P.layers[i], P.layers[j]] = [P.layers[j], P.layers[i]]; });
   const title = back ? h("b", {textContent:dock}) : h("input", {value:L.name, maxLength:40, onchange:e => act(() => L.name = e.target.value.trim() || L.type)()});
-  const menu = () => sheet(h("h3", {textContent:L.name}), ...[
+  const camera = L.type === "camera";
+  const menu = () => sheet(h("h3", {textContent:L.name}), ...(camera ? [[L.hidden ? "Turn camera on" : "Turn camera off", act(() => L.hidden = !L.hidden)]] : [
     ["Flip horizontally", act(() => L.flipX = !L.flipX)], ["Flip vertically", act(() => L.flipY = !L.flipY)],
     ["Fit to frame", act(() => toFrame(L, "fit"))], ["Fill frame", act(() => toFrame(L, "fill"))], ["Stretch to frame", act(() => toFrame(L, "stretch"))],
     ["Select multiple", () => startMulti(L.id)], ["Copy layer", () => copyLayer(L)], ["Paste layer", pasteLayer, !layerClip], ["Paste style", act(() => pasteStyle(L)), !layerClip],
     ["Bring forward", swapWith(i + 1)], ["Send backward", swapWith(i - 1)], [L.hidden ? "Show layer" : "Hide layer", act(() => L.hidden = !L.hidden)]
-  ].map(([label, fn, off]) => button(label, () => { closeSheet(); fn(); }, {className:"big", disabled:!!off})));
+  ]).map(([label, fn, off]) => button(label, () => { closeSheet(); fn(); }, {className:"big", disabled:!!off})));
   $("layerBar").replaceChildren(iconButton("back", "Back", () => back ? open_("") : select("")), title,
-    iconButton("copy", "Duplicate", () => $("copy").onclick()),
+    iconButton("copy", "Duplicate", () => $("copy").onclick(), {disabled:camera}),
     iconButton("trash", "Delete layer", act(() => { P.layers.splice(i, 1); sel = ""; })),
     iconButton("more", "More", menu));
 }
@@ -424,8 +439,11 @@ function layerTools(parent, L){
   const row = (cls, ...items) => parent.append(h("div", {className:"tools " + cls}, ...items));
   row("cuts",
     tool("trimStart", "Trim start", cut(() => trim(L, T - L.start))),
-    tool("split", "Split", cut(() => split(L))),
+    ...(L.type === "camera" ? [] : [tool("split", "Split", cut(() => split(L)))]),
     tool("trimEnd", "Trim end", cut(() => L.end = +T.toFixed(2))));
+  if (L.type === "camera") return row("main",
+    tool("move", "Move & Transform", () => open_("Move & Transform")),
+    tool("fx", "Effects", () => open_("Effects")));
   row("main",
     L.type === "group" ? tool("group", "Edit Group", () => enterGroup(L)) : tool("fill", "Color & Fill", () => open_("Color & Fill")),
     tool("border", "Border & Shadow", () => open_("Border & Shadow")),
@@ -505,7 +523,7 @@ function leaveAll(){ while (path.length) leaveGroup(); }
 const picked = () => P.layers.filter(l => multi?.has(l.id));
 function startMulti(id){ pause(); sel = ""; dock = ""; curveOpen = false; picking = false; multi = new Set([id]); refresh(); }
 function stopMulti(){ multi = null; refresh(); }
-function toggle(id){ multi.has(id) ? multi.delete(id) : multi.add(id); refresh(); }
+function toggle(id){ if (P.layers.find(l => l.id === id)?.type === "camera") return status("The camera cannot be selected with other layers."); multi.has(id) ? multi.delete(id) : multi.add(id); refresh(); }
 function multiBar(){
   $("layerBar").replaceChildren(iconButton("close", "Stop selecting", stopMulti), h("b", {textContent:`${multi.size} selected`}),
     iconButton("group", "Group", () => makeGroup(), {disabled:!multi.size}),
@@ -524,7 +542,7 @@ function multiTools(parent){
     tool("eyeoff", "Hide or show", act(() => { const hide = picked().some(l => !l.hidden); picked().forEach(l => l.hidden = hide); })),
     tool("copy", "Duplicate", () => duplicatePicked()),
     tool("up", "To front", act(() => { const list = picked(); P.layers = [...P.layers.filter(l => !multi.has(l.id)), ...list]; })),
-    tool("template", "Select all", () => { multi = new Set(P.layers.map(l => l.id)); refresh(); }, false)),
+    tool("template", "Select all", () => { multi = new Set(P.layers.filter(l => l.type !== "camera").map(l => l.id)); refresh(); }, false)),
     h("small", {className:"hint", textContent:"Drag on the preview to move the selected layers together."}));
 }
 function duplicatePicked(){
@@ -643,14 +661,38 @@ function ungroup(G){
 }
 
 // A drawn shape's points in the layer's own units.
-const pointsOf = L => L.path.map(c => ({c:c.c, p:c.p.map(([x, y, s]) => [x * L.w, y * L.h, s])}));
+const absolute = (path, L) => path.map(c => ({c:c.c, p:c.p.map(([x, y, s]) => [x * L.w, y * L.h, s])}));
+const pointsOf = L => absolute(pathAt(L, local(L)), L);
 // The box is kept centred on the layer and just large enough for the points.
 function setPoints(L, list){
   list = list.filter(c => c.p.length).map(c => ({c:c.c, p:c.p.map(([x, y, s]) => [clamp(x, -1000, 1000), clamp(y, -1000, 1000), s])}));
-  const all = list.flatMap(c => c.p);
+  // with shape keyframes the change goes to the keyframe at the playhead, and all of them share one box
+  const keys = L.morph.map(k => ({t:k.t, list:absolute(k.p, L)}));
+  if (keys.length) {
+    const t = local(L), now = keys.find(k => Math.abs(k.t - t) < .06);
+    if (now) now.list = list; else keys.push({t, list});
+    keys.sort((a, b) => a.t - b.t);
+  }
+  const all = (keys.length ? keys.flatMap(k => k.list) : list).flatMap(c => c.p);
   L.w = clamp(2 * Math.max(0, ...all.map(q => Math.abs(q[0]))), 4, 2000); L.h = clamp(2 * Math.max(0, ...all.map(q => Math.abs(q[1]))), 4, 2000);
-  L.path = list.map(c => ({c:c.c, p:c.p.map(([x, y, s]) => [+(x / L.w).toFixed(5), +(y / L.h).toFixed(5), s])}));
+  const fit = one => one.map(c => ({c:c.c, p:c.p.map(([x, y, s]) => [+(x / L.w).toFixed(5), +(y / L.h).toFixed(5), s])}));
+  L.morph = keys.map(k => ({t:k.t, p:fit(k.list)}));
+  L.path = keys.length ? L.morph[0].p : fit(list);
 }
+function shapeKey(L){
+  const t = local(L), at = L.morph.findIndex(k => Math.abs(k.t - t) < .06);
+  if (at >= 0) {
+    const [gone] = L.morph.splice(at, 1);
+    if (!L.morph.length) L.path = gone.p; else L.path = L.morph[0].p;
+  } else {
+    if (L.morph.length >= 30) return status("A shape can have 30 keyframes.");
+    L.morph.push({t, p:JSON.parse(JSON.stringify(pathAt(L, t)))});
+    L.morph.sort((a, b) => a.t - b.t);
+    L.path = L.morph[0].p;
+    pen.free = false;
+  }
+}
+const MORPHING = "Remove the shape keyframes to add or delete points.";
 // Fewer points that keep the shape of a line.
 function simplify(pts, tol){
   if (pts.length < 3) return pts;
@@ -717,6 +759,7 @@ function newDrawing(free){
 }
 const matrixOf = L => layerMatrix(pose(L, T));
 function addContourPoint(L, at){
+  if (L.morph.length) return status(MORPHING);
   const list = pointsOf(L);
   if (!list[pen.contour]) { list.push({c:false, p:[]}); pen.contour = list.length - 1; }
   const c = list[pen.contour];
@@ -768,8 +811,7 @@ function penDown(e, p){
 }
 function drawPoints(){
   const L = layer(); if (!pen || dock !== "Edit Points" || !L?.path) return;
-  const g = card.getContext("2d"), k = P.res / 720, M = matrixOf(L);
-  g.save(); g.setTransform(k, 0, 0, k, card.width / 2, card.height / 2);
+  const g = overlay(), M = matrixOf(L);
   g.strokeStyle = "#31f5ad"; g.lineWidth = 2;
   pointsOf(L).forEach((c, i) => {
     g.beginPath(); c.p.forEach((q, j) => g[j ? "lineTo" : "moveTo"](...onPicture(M, q[0], q[1]))); if (c.c) g.closePath(); g.stroke();
@@ -792,17 +834,18 @@ function pointsView(parent, L){
   const body = h("div", {className:"points", id:"dockBody"});
   body.append(h("div", {className:"chips"},
     ...L.path.map((_, i) => button(`Contour ${i + 1}`, () => { pen.contour = i; pen.point = null; renderDock(); draw(); }, {className:i === pen.contour ? "on" : ""})),
-    button("+ Contour", () => { pen.contour = L.path.length; pen.point = null; renderDock(); draw(); }, {className:pen.contour === L.path.length ? "on" : "", disabled:L.path.length >= 40})));
+    button("+ Contour", () => { pen.contour = L.path.length; pen.point = null; renderDock(); draw(); }, {className:pen.contour === L.path.length ? "on" : "", disabled:L.path.length >= 40 || !!L.morph.length}),
+    button("◆ Keyframe", act(() => shapeKey(L)), {title:"Shape keyframe", className:L.morph.some(k => Math.abs(k.t - local(L)) < .06) ? "on" : "", disabled:!L.path.length})));
   body.append(h("div", {className:"tools main"},
-    tool("pen", "Freehand", () => { pen.free = !pen.free; pen.point = null; renderDock(); draw(); }),
+    tool("pen", "Freehand", () => { pen.free = !pen.free; pen.point = null; renderDock(); draw(); }, L.morph.length),
     tool("curve", q?.[2] ? "Make corner" : "Make smooth", () => edit(list => { const one = list[pen.contour].p[pen.point]; one[2] = one[2] ? 0 : 1; }), !q),
-    tool("trash", "Delete point", () => { edit(list => list[pen.contour].p.splice(pen.point, 1)); pen.point = null; renderDock(); }, !q)),
+    tool("trash", "Delete point", () => { edit(list => list[pen.contour].p.splice(pen.point, 1)); pen.point = null; renderDock(); }, !q || L.morph.length)),
     h("div", {className:"tools main"},
-    tool("shapes", c?.c ? "Open line" : "Close line", () => edit(list => list[pen.contour].c = !list[pen.contour].c), !c || c.p.length < 3),
-    tool("close", "Delete contour", () => { edit(list => list.splice(pen.contour, 1)); pen.contour = 0; pen.point = null; renderDock(); }, !c),
+    tool("shapes", c?.c ? "Open line" : "Close line", () => edit(list => list[pen.contour].c = !list[pen.contour].c), !c || c.p.length < 3 || L.morph.length),
+    tool("close", "Delete contour", () => { edit(list => list.splice(pen.contour, 1)); pen.contour = 0; pen.point = null; renderDock(); }, !c || L.morph.length),
     tool("back", "Done", () => open_(""))));
   body.firstChild.nextSibling.firstChild.classList.toggle("on", pen.free);
-  const pad = h("div", {className:"pad", textContent:pen.free ? "Draw on the preview" : q ? "Drag here to move the point" : "Tap the preview to place points"});
+  const pad = h("div", {className:"pad", textContent:pen.free ? "Draw on the preview" : q ? "Drag here to move the point" : L.morph.length ? "Tap a point to move it" : "Tap the preview to place points"});
   let from = null;
   pad.onpointerdown = e => { const one = pointsOf(L)[pen.contour]?.p[pen.point]; if (!one || pen.free) return; pad.setPointerCapture(e.pointerId); from = {x:e.clientX, y:e.clientY, px:one[0], py:one[1], moved:false}; };
   pad.onpointermove = e => { if (!from) return; from.moved = true; movePoint(L, from.px + e.clientX - from.x, from.py + e.clientY - from.y); draw(); };
@@ -817,6 +860,11 @@ function trim(L, cut){
   for (const p of animatable(L)) if (p.k.length) {
     const at = value(p, cut), before = p.k.filter(k => k.t <= cut).pop() || p.k[0];
     p.k = [{...before, t:0, v:at, b:[...before.b]}, ...p.k.filter(k => k.t > cut).map(k => ({...k, t:+(k.t - cut).toFixed(2)}))];
+  }
+  if (L.morph.length) {
+    const at = pathAt(L, cut);
+    L.morph = [{t:0, p:at}, ...L.morph.filter(k => k.t > cut).map(k => ({t:+(k.t - cut).toFixed(2), p:k.p}))];
+    L.path = at;
   }
   L.start = +(L.start + cut).toFixed(2);
 }
@@ -1190,11 +1238,10 @@ function moveHandle(L, n, [px, py]){
 }
 // The route a layer with position keyframes takes.
 function drawPath(){
-  const L = layer(); if (!L || dock !== "Move & Transform") return;
+  const L = layer(); if (!L || L.type === "camera" || dock !== "Move & Transform") return;
   const times = [...L.x.k, ...L.y.k].map(k => k.t);
   if (times.length < 2) return;
-  const g = card.getContext("2d"), k = P.res / 720, a = Math.min(...times), b = Math.max(...times);
-  g.save(); g.setTransform(k, 0, 0, k, card.width / 2, card.height / 2);
+  const g = overlay(), a = Math.min(...times), b = Math.max(...times);
   g.strokeStyle = "#111"; g.lineWidth = 3; g.beginPath();
   for (let n = 0; n <= 120; n++) { const t = a + (b - a) * n / 120; g.lineTo(value(L.x, t), value(L.y, t)); }
   g.stroke(); g.fillStyle = "#111";
@@ -1205,8 +1252,7 @@ function drawHandles(){
   drawPoints();
   drawPath();
   const L = gradientShown(); if (!L) return;
-  const g = card.getContext("2d"), k = P.res / 720, [a, b] = handlePoints(L);
-  g.save(); g.setTransform(k, 0, 0, k, card.width / 2, card.height / 2);
+  const g = overlay(), [a, b] = handlePoints(L);
   g.strokeStyle = "#ffffff"; g.lineWidth = 4; g.shadowColor = "#000"; g.shadowBlur = 6;
   g.beginPath(); g.moveTo(...a); g.lineTo(...b); g.stroke();
   [[a, L.color], [b, L.color2]].forEach(([p, c]) => { g.fillStyle = c; g.beginPath(); g.arc(p[0], p[1], 18, 0, Math.PI * 2); g.fill(); g.stroke(); });
@@ -1359,7 +1405,7 @@ function effectThumb(type){
 }
 function effectBrowser(L){
   pause();
-  const list = Object.entries(EFFECTS).filter(([, d]) => !d.only || d.only === L.type && !ELEMENTS[L.shape]);
+  const list = Object.entries(EFFECTS).filter(([type, d]) => L.type === "camera" ? MOVEMENT.includes(type) : !d.only || d.only === L.type && !ELEMENTS[L.shape]);
   let category = "";
   const results = h("div"), search = h("input", {type:"search", placeholder:"Search effects", className:"search", oninput:() => show_()});
   const close = () => { $("sheet").classList.remove("full"); closeSheet(); };
@@ -1391,6 +1437,14 @@ function effectBrowser(L){
 }
 
 /* ---------- add menu ---------- */
+function addCamera(){
+  const found = P.layers.find(l => l.type === "camera");
+  if (found) return select(found.id);
+  if (P.layers.length >= 100) return status("A project can have 100 layers.");
+  pause();
+  const L = newLayer("camera", {name:"Camera", start:0, end:P.duration});
+  P.layers.push(L); commit(); select(L.id);
+}
 function add(type, extra){
   pause();
   const start = +Math.min(T, P.duration - .5).toFixed(2);
@@ -1421,7 +1475,7 @@ function addPanel(parent){
   const tabs = h("div", {className:"tabs", id:"addTabs"}, ...["Shape","Media","Audio", ...ELEMENT_TABS, "Template"].map(pick));
   const grid = h("div", {className:"grid", id:"addGrid"});
   const close = iconButton("close", "Close", () => open_(""));
-  parent.append(h("div", {className:"addMain"}, tabs, grid), h("div", {className:"addSide"}, make("pen", "Freehand", () => newDrawing(true)), make("curve", "Vector", () => newDrawing(false)), pick("Calligraphy"), pick("Text"), close));
+  parent.append(h("div", {className:"addMain"}, tabs, grid), h("div", {className:"addSide"}, make("pen", "Freehand", () => newDrawing(true)), make("curve", "Vector", () => newDrawing(false)), ...(path.length ? [] : [make("move", "Camera", addCamera)]), pick("Calligraphy"), pick("Text"), close));
   tabs.scrollLeft = scroll;
   if (tab === "Shape") for (const shape of OPEN_SHAPES) {
     const c = h("canvas", {width:88, height:88}), g = c.getContext("2d");
@@ -1460,11 +1514,19 @@ const pointers = new Map();
 let gesture = null;
 function point(e){
   const r = card.getBoundingClientRect(), [W, H] = stageSize(P);
-  return [(e.clientX - r.left) / r.width * W - W / 2, (e.clientY - r.top) / r.height * H - H / 2];
+  const q = [(e.clientX - r.left) / r.width * W - W / 2, (e.clientY - r.top) / r.height * H - H / 2];
+  const world = onPicture(cameraMatrix(P, T).inverse(), ...q);
+  return world.every(Number.isFinite) ? world : q;
+}
+// The preview's drawing context, set up to draw where the layers are.
+function overlay(){
+  const g = card.getContext("2d"), k = P.res / 720, M = cameraMatrix(P, T);
+  g.save(); g.setTransform(k, 0, 0, k, card.width / 2, card.height / 2); g.transform(M.a, M.b, M.c, M.d, M.e, M.f);
+  return g;
 }
 function hit([px, py]){
   return [...P.layers].reverse().find(L => {
-    if (L.hidden || T < L.start || T > L.end) return false;
+    if (L.type === "camera" || L.hidden || T < L.start || T > L.end) return false;
     const m = pose(L, T), [w, hh] = box(L), [x, y] = onPicture(layerMatrix(m).inverse(), px, py);
     if (!(Math.abs(x) <= w / 2 && Math.abs(y) <= hh / 2)) return false;
     const edgeX = 30 / Math.abs(m.s * m.sx || 1), edgeY = 30 / Math.abs(m.s * m.sy || 1);
@@ -1489,6 +1551,7 @@ card.onpointerdown = e => {
   if (picking) return pickColor(e);
   const p = point(e);
   if (pen && dock === "Edit Points") return penDown(e, p);
+  if (layer()?.type === "camera") return status("Move the camera with Move & Transform.");
   if (multi) {
     const from = picked().map(L => ({L, x:value(L.x, local(L)), y:value(L.y, local(L))}));
     let moved = false;
@@ -1620,10 +1683,12 @@ async function exportVideo(){
     const stream = card.captureStream(P.fps);
     if (P.music) {
       ctx = new AudioContext(); await ctx.resume();
-      const out = ctx.createMediaStreamDestination(), src = ctx.createBufferSource();
+      const level = ctx.createGain(), out = ctx.createMediaStreamDestination(), src = ctx.createBufferSource();
       const data = assets[P.music], bytes = Uint8Array.from(atob(data.slice(data.indexOf(",") + 1)), c => c.charCodeAt(0));
       src.buffer = await ctx.decodeAudioData(bytes.buffer);
-      src.loop = true; src.connect(out); src.start();
+      src.loop = true; src.connect(level); level.connect(out);
+      level.gain.setValueCurveAtTime(Float32Array.from({length:601}, (_, i) => musicGain(P, P.duration * i / 600)), ctx.currentTime, P.duration);
+      src.start(0, P.musicStart % src.buffer.duration);
       out.stream.getAudioTracks().forEach(t => stream.addTrack(t));
     }
     const rec = new MediaRecorder(stream, {mimeType:type, videoBitsPerSecond:P.res * 8000}), chunks = [];
@@ -1697,7 +1762,7 @@ $("toStart").onclick = () => { pause(); setTime(0); renderDock(); };
 $("toEnd").onclick = () => { pause(); setTime(P.duration); renderDock(); };
 $("undo").onclick = () => travel(undoStack, redoStack);
 $("redo").onclick = () => travel(redoStack, undoStack);
-$("copy").onclick = () => { const L = layer(); if (!L) return pasteLayer(); act(() => {
+$("copy").onclick = () => { const L = layer(); if (!L) return pasteLayer(); if (L.type === "camera") return status("A project has one camera."); act(() => {
   const c = JSON.parse(JSON.stringify(L)); c.id = uid(); P.layers.splice(P.layers.indexOf(L) + 1, 0, c); sel = c.id;
 })(); };
 $("zoom").onclick = () => { pps = pps >= 120 ? 30 : pps * 2; timeline(); };

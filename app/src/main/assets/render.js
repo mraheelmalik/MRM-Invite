@@ -404,6 +404,7 @@ function revealClip(g, L, r){
 }
 function drawLayer(g, L, T, assets, k, view){
   if (!shown(L, T)) return;
+  if (L.morph.length) L = {...L, path:pathAt(L, T - L.start)};
   const m = pose(L, T);
   if (!m.shine) return paintLayer(g, L, m, T, assets, k, view, L.blend);
   const own = borrow(g);
@@ -476,11 +477,22 @@ function render(canvas, p, assets, T, selected){
     else { g.beginPath(); g.ellipse(0, 0, p.particles === "snow" ? 4 : 8, 4, 0, 0, 7); g.fill(); }
     g.restore();
   }
-  drawList(g, p.layers, T, assets, k, [-W / 2, -H / 2, W / 2, H / 2]);
-  for (const one of [].concat(selected || [])) if (T >= one.start && T <= one.end) {
+  // the camera moves every layer together; the background and particles stay
+  const cam = cameraMatrix(p, T), back = cam.inverse(), edge = [-W / 2, -H / 2, W / 2, H / 2];
+  const view = around(corners(back, ...edge)) || edge;
+  g.save(); g.transform(cam.a, cam.b, cam.c, cam.d, cam.e, cam.f);
+  drawList(g, p.layers.filter(L => L.type !== "camera"), T, assets, k, view);
+  for (const one of [].concat(selected || [])) if (one.type !== "camera" && T >= one.start && T <= one.end) {
     const M = layerMatrix(pose(one, T)), [w, h] = box(one);
     g.save(); g.strokeStyle = "#31f5ad"; g.lineWidth = 3; g.setLineDash([12, 8]);
     g.beginPath(); [[-1,-1],[1,-1],[1,1],[-1,1]].forEach(([x, y], i) => g[i ? "lineTo" : "moveTo"](...onPicture(M, x * w / 2, y * h / 2)));
     g.closePath(); g.stroke(); g.restore();
   }
+  g.restore();
+}
+function cameraMatrix(p, T){
+  const L = p.layers.find(l => l.type === "camera" && shown(l, T));
+  if (!L) return new DOMMatrix();
+  const m = pose(L, T);
+  return new DOMMatrix().scale(m.s * m.sx || .001, m.s * m.sy || .001).rotate(-m.r).translate(-m.x, -m.y);
 }
