@@ -13,7 +13,7 @@ const CAPS = ["round","butt","square"], JOINS = ["round","miter","bevel"], DASHE
 const FILLS = ["solid","gradient","none"];
 const PARTICLES = ["none","petals","confetti","snow"];
 const TRANSFORM = {x:["Position X",-2000,2000,0], y:["Position Y",-2000,2000,0], scale:["Scale",0,6,1], rot:["Rotation",-720,720,0], opacity:["Opacity",0,1,1],
-  sx:["Width",0,50,1], sy:["Height",0,50,1], skx:["X Skew",-80,80,0], sky:["Y Skew",-80,80,0]};
+  sx:["Width",-50,50,1], sy:["Height",-50,50,1], skx:["X Skew",-80,80,0], sky:["Y Skew",-80,80,0]};
 const EFFECTS = {
   blur:{cat:"Blur",name:"Gaussian Blur",p:{radius:[0,40,8]}},
   glow:{cat:"Light",name:"Glow",p:{size:[0,60,20]}},
@@ -209,7 +209,7 @@ function sanitize(s, rawAssets){
     const low = depth ? -60 : 0, end = num(l.end, low + .1, depth ? 60 : duration, duration);
     Object.assign(L, {name:str(l.name, 40, l.type), hidden:bool(l.hidden), end, start:num(l.start, low, end - .1, Math.max(low, 0)), text:str(l.text, 300),
       font:one(l.font, FONTS, "serif"), size:num(l.size, 10, 300, 64), bold:bool(l.bold), italic:bool(l.italic),
-      shape:one(l.shape, [...SHAPES, ...OPEN_SHAPES, ...Object.keys(ELEMENTS)], "square"), align:one(l.align, ALIGNS, "center"), w:num(l.w, 4, 2000, 240), h:num(l.h, 4, 2000, 240),
+      shape:one(l.shape, [...SHAPES, ...OPEN_SHAPES, "path", ...Object.keys(ELEMENTS)], "square"), align:one(l.align, ALIGNS, "center"), w:num(l.w, 4, 2000, 240), h:num(l.h, 4, 2000, 240),
       asset:assets[l.asset]?.startsWith("data:image/") ? l.asset : "", fill:one(l.fill, [...FILLS, "media"], "solid"), alpha:num(l.alpha, 0, 1, 1), tinted:bool(l.tinted),
       media:assets[l.media]?.startsWith("data:image/") ? l.media : "", gtype:one(l.gtype, ["linear","radial","sweep"], "linear"),
       color:color(l.color, "#ffffff"), color2:color(l.color2, "#f2c76e"),
@@ -234,6 +234,7 @@ function sanitize(s, rawAssets){
       for (const [n, [a, b, d]] of Object.entries(EFFECTS[f.type].p)) fx.p[n] = keys(f.p?.[n], a, b, d);
       L.fx.push(fx);
     }
+    if (L.shape === "path") L.path = cleanPath(l.path);
     if (L.type === "group") {
       L.children = [];
       for (const child of (Array.isArray(l.children) ? l.children : []).slice(0, 100)) layer(child, L.children, depth + 1);
@@ -242,6 +243,14 @@ function sanitize(s, rawAssets){
   };
   for (const l of s.layers.slice(0, 100)) layer(l, p.layers, 0);
   return {project:p, assets};
+}
+// A drawn shape: contours of [x, y, smooth], with x and y as fractions of the layer's width and height.
+function cleanPath(src){
+  let list = src;
+  if (typeof list === "string") try { list = JSON.parse(list); } catch (e) { list = []; }
+  return (Array.isArray(list) ? list : []).slice(0, 40).map(c => ({c:c?.c === true,
+    p:(Array.isArray(c?.p) ? c.p : []).slice(0, 600).filter(q => Array.isArray(q) && Number.isFinite(+q[0]) && Number.isFinite(+q[1]))
+      .map(q => [clamp(+q[0], -5, 5), clamp(+q[1], -5, 5), q[2] ? 1 : 0])})).filter(c => c.p.length);
 }
 // Every layer, including those inside groups.
 const allLayers = list => list.flatMap(l => [l, ...allLayers(l.children || [])]);
@@ -283,9 +292,9 @@ function toTmrm(p, assets){
   const root = doc.documentElement; root.setAttribute("version", "1");
   const {layers, ...settings} = p, pe = el(root, "project", settings);
   const write = (parent, L) => {
-    const {text, fx, colorKeys, children, ...plain} = L;
+    const {text, fx, colorKeys, children, path, ...plain} = L;
     for (const n in TRANSFORM) delete plain[n];
-    const le = el(parent, "layer", plain);
+    const le = el(parent, "layer", path ? {...plain, path:JSON.stringify(path)} : plain);
     el(le, "text").textContent = clean(text);
     for (const n in TRANSFORM) prop_(le, n, L[n]);
     prop_(le, "colorKeys", L.colorKeys);

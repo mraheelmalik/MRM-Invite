@@ -41,7 +41,7 @@ function box(L){
   return [Math.max(20, ...lines.map(s => measure.measureText(s).width)), lines.length * lineHeight(L)];
 }
 
-function shapePath(g, shape, w, h){
+function shapePath(g, shape, w, h, path){
   const pts = list => { list.forEach(([x, y], i) => i ? g.lineTo(x * w, y * h) : g.moveTo(x * w, y * h)); g.closePath(); };
   const ngon = (n, r2 = null) => pts(Array.from({length:r2 ? n * 2 : n}, (_, i) => {
     const a = i * Math.PI * 2 / (r2 ? n * 2 : n) - Math.PI / 2, r = r2 && i % 2 ? r2 : .5;
@@ -75,11 +75,27 @@ function shapePath(g, shape, w, h){
     case "wave": g.moveTo(-w/2, 0); g.bezierCurveTo(-w*.33, -h*.65, -w*.17, -h*.65, 0, 0); g.bezierCurveTo(w*.17, h*.65, w*.33, h*.65, w/2, 0); break;
     case "swoosh": g.moveTo(-w/2, h*.3); g.bezierCurveTo(-w*.15, -h*.9, w*.15, h*.9, w/2, -h*.3); break;
     case "checkline": g.moveTo(-w/2, 0); g.lineTo(-w*.15, h/2); g.lineTo(w/2, -h/2); break;
+    case "path": for (const c of path || []) contourPath(g, c, w, h); break;
     default: g.rect(-w/2, -h/2, w, h);
   }
 }
+// Smooth points get tangents that follow their neighbours; corners stay sharp.
+function contourPath(g, c, w, h){
+  const n = c.p.length, at = i => c.c ? c.p[(i + n) % n] : c.p[clamp(i, 0, n - 1)];
+  if (!n) return;
+  g.moveTo(c.p[0][0] * w, c.p[0][1] * h);
+  for (let i = 0; i < (c.c ? n : n - 1); i++) {
+    const a = at(i), b = at(i + 1);
+    if (!a[2] && !b[2]) { g.lineTo(b[0] * w, b[1] * h); continue; }
+    const before = at(i - 1), after = at(i + 2);
+    const c1 = a[2] ? [a[0] + (b[0] - before[0]) / 6, a[1] + (b[1] - before[1]) / 6] : a;
+    const c2 = b[2] ? [b[0] - (after[0] - a[0]) / 6, b[1] - (after[1] - a[1]) / 6] : b;
+    g.bezierCurveTo(c1[0] * w, c1[1] * h, c2[0] * w, c2[1] * h, b[0] * w, b[1] * h);
+  }
+  if (c.c) g.closePath();
+}
 // The outline of a shape as lists of points, so that it can be drawn partly and given arrowheads.
-function outline(shape, w, h){
+function outline(shape, w, h, path){
   const lines = [];
   let line = null;
   const add = (x, y) => line.pts.push([x, y]);
@@ -105,7 +121,7 @@ function outline(shape, w, h){
       for (const [cx, cy, a] of [[x + rw - r, y + r, -Math.PI / 2], [x + rw - r, y + rh - r, 0], [x + r, y + rh - r, Math.PI / 2], [x + r, y + r, Math.PI]]) oval(cx, cy, r, r, 0, a, a + Math.PI / 2);
       line.closed = true; line = null;
     }
-  }, shape, w, h);
+  }, shape, w, h, path);
   // a full circle ends where it starts
   for (const l of lines) if (!l.closed && l.pts.length > 2 && Math.hypot(l.pts[0][0] - l.pts.at(-1)[0], l.pts[0][1] - l.pts.at(-1)[1]) < .5) l.closed = true;
   return lines;
@@ -139,21 +155,23 @@ function head(g, kind, tip, from, size){
   g.closePath(); g.fill(); g.restore();
 }
 const dashOf = L => L.dash === "dashed" ? [L.stroke * 2.5, L.stroke * 2] : L.dash === "dotted" ? [.01, L.stroke * 2] : [];
+// A line that is not closed anywhere.
+const isOpen = L => OPEN_SHAPES.includes(L.shape) || (L.shape === "path" && !(L.path || []).some(c => c.c));
 // Strokes a shape's outline, partly if Drawing Progress is on, with heads on open ends.
 function strokeShape(g, L, m, w, h){
-  const open = OPEN_SHAPES.includes(L.shape);
+  const open = isOpen(L);
   g.setLineDash(dashOf(L)); g.lineCap = L.dash === "dotted" ? "round" : L.cap;
   if (!m.draw && !(open && (L.startHead !== "none" || L.endHead !== "none"))) {
-    shapePath(g, L.shape, w, h);
+    shapePath(g, L.shape, w, h, L.path);
     if (open || L.strokeAlign === "center") return g.stroke();
     // inside or outside: draw twice as wide and keep only one half
     g.save();
-    if (L.strokeAlign === "outside") { g.rect(-w * 3, -h * 3, w * 6, h * 6); g.clip("evenodd"); shapePath(g, L.shape, w, h); }
+    if (L.strokeAlign === "outside") { g.rect(-w * 3, -h * 3, w * 6, h * 6); g.clip("evenodd"); shapePath(g, L.shape, w, h, L.path); }
     else g.clip();
     g.lineWidth = L.stroke * 2; g.stroke(); g.restore();
     return;
   }
-  const parts = partOf(outline(L.shape, w, h), ...(m.draw || [0, 1]));
+  const parts = partOf(outline(L.shape, w, h, L.path), ...(m.draw || [0, 1]));
   g.beginPath();
   for (const pts of parts) pts.forEach((p, i) => g[i ? "lineTo" : "moveTo"](...p));
   g.stroke();
@@ -273,18 +291,57 @@ function drawText(g, L, m, T, assets){
   });
 }
 
-const buffers = {};
 // A group is drawn on its own canvas first, so that its opacity, blending and effects act on the whole.
-function groupPicture(L, T, assets, k){
-  const w = clamp(L.w * 1.5, 1600, 3000), h = clamp(L.h * 1.5, 1600, 3000);
-  const c = buffers[L.id] || (buffers[L.id] = document.createElement("canvas"));
-  c.width = Math.round(w * k); c.height = Math.round(h * k);
-  const g = c.getContext("2d");
-  g.setTransform(k, 0, 0, k, c.width / 2, c.height / 2);
-  for (const child of L.children) drawLayer(g, child, T - L.start, assets, k);
-  return [c, w, h];
+const corners = (M, x0, y0, x1, y1) => [[x0,y0],[x1,y0],[x1,y1],[x0,y1]].map(([x, y]) => onPicture(M, x, y));
+function around(points){
+  const xs = points.map(p => p[0]).filter(Number.isFinite), ys = points.map(p => p[1]).filter(Number.isFinite);
+  return xs.length ? [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] : null;
 }
-function drawLayer(g, L, T, assets, k){
+// The area a layer paints at a moment, in the coordinates it is placed in, with room for shadow and blur.
+function area(L, T){
+  if (L.hidden || T < L.start || T > L.end) return null;
+  const m = pose(L, T);
+  let inner;
+  if (L.type === "group") {
+    const parts = L.children.map(c => area(c, T - L.start)).filter(Boolean);
+    inner = around(parts.flatMap(([a, b, c, d]) => [[a, b], [c, d]]));
+  } else {
+    const [w, h] = box(L), pad = (L.stroke || 0) * 2 + 20 + Math.max(w, h) * .1;
+    inner = [-w / 2 - pad, -h / 2 - pad, w / 2 + pad, h / 2 + pad];
+  }
+  if (!inner) return null;
+  const spread = 130 + (L.shadowOn ? Math.max(Math.abs(L.shx), Math.abs(L.shy)) + L.shadow : 0);
+  const [x0, y0, x1, y1] = around(corners(layerMatrix(m), ...inner)) || [0, 0, 0, 0];
+  const far = (m.copies - 1) || 0;
+  return [x0 - spread + Math.min(0, m.dx * far), y0 - spread + Math.min(0, m.dy * far), x1 + spread + Math.max(0, m.dx * far), y1 + spread + Math.max(0, m.dy * far)];
+}
+const buffers = {};
+function groupPicture(L, m, T, assets, k, view){
+  const parts = L.children.map(c => area(c, T - L.start)).filter(Boolean);
+  const content = around(parts.flatMap(([a, b, c, d]) => [[a, b], [c, d]]));
+  if (!content) return null;
+  // the part of the group's own space that the picture can show
+  const seen = [];
+  for (let c = 0; c < m.copies; c++) {
+    const M = layerMatrix({...m, x:m.x + m.dx * c, y:m.y + m.dy * c}).inverse();
+    seen.push(...corners(M, view[0] - 150, view[1] - 150, view[2] + 150, view[3] + 150));
+  }
+  const limit = around(seen);
+  if (!limit) return null;
+  const x0 = Math.max(content[0], limit[0]), y0 = Math.max(content[1], limit[1]), x1 = Math.min(content[2], limit[2]), y1 = Math.min(content[3], limit[3]);
+  const w = x1 - x0, h = y1 - y0;
+  if (!(w > 0 && h > 0)) return null;
+  // sharp when the group is enlarged, without letting the canvas grow past what a phone can hold
+  const zoom = clamp(Math.abs(m.s) * Math.max(Math.abs(m.sx), Math.abs(m.sy)), .25, 2);
+  const res = Math.min(k * zoom, Math.sqrt(5e6 / (w * h)), 4096 / Math.max(w, h));
+  const c = buffers[L.id] || (buffers[L.id] = document.createElement("canvas"));
+  c.width = Math.max(1, Math.ceil(w * res)); c.height = Math.max(1, Math.ceil(h * res));
+  const g = c.getContext("2d");
+  g.setTransform(res, 0, 0, res, -x0 * res, -y0 * res);
+  for (const child of L.children) drawLayer(g, child, T - L.start, assets, res, [x0, y0, x1, y1]);
+  return [c, x0, y0, c.width / res, c.height / res];
+}
+function drawLayer(g, L, T, assets, k, view){
   if (L.hidden || T < L.start || T > L.end) return;
   const m = pose(L, T);
   for (let c = 0; c < m.copies; c++) {
@@ -298,8 +355,8 @@ function drawLayer(g, L, T, assets, k){
     else if (L.shadowOn) { g.shadowColor = L.shadowColor + Math.round(L.shadowAlpha * 255).toString(16).padStart(2, "0"); g.shadowBlur = L.shadow * k; g.shadowOffsetX = L.shx * k; g.shadowOffsetY = L.shy * k; }
     g.strokeStyle = L.strokeColor; g.lineWidth = L.stroke; g.lineJoin = L.join;
     if (L.type === "group") {
-      const [c, w, h] = groupPicture(L, T, assets, k);
-      g.drawImage(c, -w / 2, -h / 2, w, h);
+      const drawn = groupPicture(L, m, T, assets, k, view);
+      if (drawn) g.drawImage(...drawn);
     } else if (L.type === "text") drawText(g, L, m, T, assets);
     else if (L.type === "image") {
       let im = image(assets, L.asset);
@@ -317,7 +374,7 @@ function drawLayer(g, L, T, assets, k){
       g.lineJoin = g.lineCap = "round";
       ELEMENTS[L.shape].draw(g, L.w, L.h);
     } else {
-      if (L.fill !== "none" && !OPEN_SHAPES.includes(L.shape)) { shapePath(g, L.shape, L.w, L.h); g.fillStyle = layerPaint(g, L, T, assets, L.w, L.h); g.fill(); }
+      if (L.fill !== "none" && !OPEN_SHAPES.includes(L.shape)) { shapePath(g, L.shape, L.w, L.h, L.path); g.fillStyle = layerPaint(g, L, T, assets, L.w, L.h); g.fill(L.shape === "path" ? "evenodd" : "nonzero"); }
       if (L.stroke) strokeShape(g, L, m, L.w, L.h);
     }
     g.restore();
@@ -343,7 +400,7 @@ function render(canvas, p, assets, T, selected){
     else { g.beginPath(); g.ellipse(0, 0, p.particles === "snow" ? 4 : 8, 4, 0, 0, 7); g.fill(); }
     g.restore();
   }
-  for (const L of p.layers) drawLayer(g, L, T, assets, k);
+  for (const L of p.layers) drawLayer(g, L, T, assets, k, [-W / 2, -H / 2, W / 2, H / 2]);
   for (const one of [].concat(selected || [])) if (T >= one.start && T <= one.end) {
     const M = layerMatrix(pose(one, T)), [w, h] = box(one);
     g.save(); g.strokeStyle = "#31f5ad"; g.lineWidth = 3; g.setLineDash([12, 8]);
