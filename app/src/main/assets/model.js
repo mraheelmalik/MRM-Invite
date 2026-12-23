@@ -14,7 +14,8 @@ const FILLS = ["solid","gradient","none"];
 const MASKS = ["none","clip","cut"];
 const PARTICLES = ["none","petals","confetti","snow"];
 const TRANSFORM = {x:["Position X",-2000,2000,0], y:["Position Y",-2000,2000,0], scale:["Scale",0,6,1], rot:["Rotation",-720,720,0], opacity:["Opacity",0,1,1],
-  sx:["Width",-50,50,1], sy:["Height",-50,50,1], skx:["X Skew",-80,80,0], sky:["Y Skew",-80,80,0]};
+  sx:["Width",-50,50,1], sy:["Height",-50,50,1], skx:["X Skew",-80,80,0], sky:["Y Skew",-80,80,0],
+  z:["Depth",-900,3000,0], rx:["Rotate X",-720,720,0], ry:["Rotate Y",-720,720,0]};
 const EFFECTS = {
   blur:{cat:"Blur",name:"Gaussian Blur",p:{radius:[0,40,8]}},
   glow:{cat:"Light",name:"Glow",p:{size:[0,60,20]}},
@@ -124,7 +125,7 @@ function addKey(p, t, v, curve = CURVES.Smooth){
 /* ---------- layers, presets, templates ---------- */
 function newLayer(type, extra = {}){
   const L = {id:uid(), type, name:type, hidden:false, start:0, end:8, text:"Your text", font:"serif", size:64, bold:false, italic:false, align:"center",
-    shape:"square", w:240, h:240, asset:"", fill:"solid", color:"#ffffff", color2:"#f2c76e", alpha:1, gtype:"linear", gx1:0, gy1:-.5, gx2:0, gy2:.5, morph:[], mids:[], mask:"none", media:"", tinted:false,
+    shape:"square", w:240, h:240, asset:"", fill:"solid", color:"#ffffff", color2:"#f2c76e", alpha:1, gtype:"linear", gx1:0, gy1:-.5, gx2:0, gy2:.5, speed:1, trimIn:0, vol:1, srcLen:0, morph:[], mids:[], mask:"none", media:"", tinted:false,
     stroke:0, strokeColor:"#f2c76e", cap:"round", join:"round", dash:"solid", strokeAlign:"center", startHead:"none", endHead:"none",
     shadow:12, shadowOn:false, shadowColor:"#000000", shadowAlpha:.8, shx:0, shy:6, flipX:false, flipY:false, blend:"source-over", fx:[]};
   for (const k in TRANSFORM) L[k] = prop(TRANSFORM[k][3]);
@@ -166,7 +167,7 @@ const musicGain = (p, t) => clamp(p.vol * (p.fadeIn ? clamp(t / p.fadeIn, 0, 1) 
 
 function newProject(o = {}){
   return {name:"New Project", ratio:"9:16", res:720, fps:30, duration:8, bg:"gradient", bg1:"#2a0f1d", bg2:"#6e2440",
-    particles:"none", particleColor:"#f2c76e", music:"", vol:1, fadeIn:0, fadeOut:0, musicStart:0, layers:[], ...o};
+    particles:"none", particleColor:"#f2c76e", music:"", musicSpeed:1, vol:1, fadeIn:0, fadeOut:0, musicStart:0, layers:[], ...o};
 }
 const TEMPLATES = {wedding:"Wedding", birthday:"Birthday", mehndi:"Mehndi"};
 function template(kind){
@@ -198,31 +199,31 @@ function sanitize(s, rawAssets){
   const bool = v => v === true || v === "true";
   const assets = {};
   for (const [k, v] of Object.entries(rawAssets || {}))
-    if (/^i[a-z0-9]{1,30}$/.test(k) && typeof v === "string" && /^data:(image\/(jpeg|png|webp)|audio\/[\w.+-]+);base64,[A-Za-z0-9+/=]+$/.test(v)) assets[k] = v;
+    if (/^i[a-z0-9]{1,30}$/.test(k) && typeof v === "string" && /^data:(image\/(jpeg|png|webp)|audio\/[\w.+-]+|video\/(mp4|webm|quicktime|3gpp));base64,[A-Za-z0-9+/=]+$/.test(v)) assets[k] = v;
   if (!s || !Array.isArray(s.layers)) throw new Error("no layers");
   const base = newProject(), duration = num(s.duration, 1, 60, 8);
   const p = newProject({name:str(s.name, 60, base.name), ratio:one(s.ratio, Object.keys(RATIOS), "9:16"),
     res:one(+s.res, RESOLUTIONS, 720), fps:one(+s.fps, RATES, 30), duration, bg:one(s.bg, FILLS, "gradient"),
     bg1:color(s.bg1, base.bg1), bg2:color(s.bg2, base.bg2), particles:one(s.particles, PARTICLES, "none"),
     particleColor:color(s.particleColor, base.particleColor), music:assets[s.music]?.startsWith("data:audio/") ? s.music : "",
-    vol:num(s.vol, 0, 1, 1), fadeIn:num(s.fadeIn, 0, 10, 0), fadeOut:num(s.fadeOut, 0, 10, 0), musicStart:num(s.musicStart, 0, 600, 0)});
+    vol:num(s.vol, 0, 1, 1), fadeIn:num(s.fadeIn, 0, 10, 0), fadeOut:num(s.fadeOut, 0, 10, 0), musicStart:num(s.musicStart, 0, 600, 0), musicSpeed:num(s.musicSpeed, .25, 4, 1)});
   const keys = (src, min, max, def) => ({v:num(src?.v, min, max, def), k:(Array.isArray(src?.k) ? src.k : []).slice(0, 200)
     .filter(k => k && Number.isFinite(+k.t) && Number.isFinite(+k.v))
     .map(k => ({t:clamp(+k.t, 0, 60), v:clamp(+k.v, min, max), h:bool(k.h),
       b:[0,1,2,3].map(i => num(k.b?.[i], i % 2 ? -1 : 0, i % 2 ? 2 : 1, i < 2 ? 0 : 1)), ...easeExtras(k)}))
     .sort((a, b) => a.t - b.t)});
-  let count = 0, camera = false;
+  let count = 0;
   // Layers inside a group keep times counted from the start of the group, which may be negative after a trim.
   const layer = (l, siblings, depth) => {
-    if (!l || !["text","shape","image","group","camera"].includes(l.type) || (l.type === "camera" && (depth || camera)) || (l.type === "group" && depth >= 3) || ++count > 300) return;
+    if (!l || !["text","shape","image","group","camera","video"].includes(l.type) || (l.type === "camera" && depth) || (l.type === "group" && depth >= 3) || ++count > 300) return;
     const L = newLayer(l.type);
-    if (l.type === "camera") camera = true;
     if (/^i[a-z0-9]{1,30}$/.test(l.id) && !siblings.some(o => o.id === l.id)) L.id = l.id;
     const low = depth ? -60 : 0, end = num(l.end, low + .1, depth ? 60 : duration, duration);
     Object.assign(L, {name:str(l.name, 40, l.type), hidden:bool(l.hidden), end, start:num(l.start, low, end - .1, Math.max(low, 0)), text:str(l.text, 300),
       font:one(l.font, FONTS, "serif"), size:num(l.size, 10, 300, 64), bold:bool(l.bold), italic:bool(l.italic),
       shape:one(l.shape, [...SHAPES, ...OPEN_SHAPES, "path", ...Object.keys(ELEMENTS)], "square"), align:one(l.align, ALIGNS, "center"), w:num(l.w, 4, 2000, 240), h:num(l.h, 4, 2000, 240),
-      asset:assets[l.asset]?.startsWith("data:image/") ? l.asset : "", fill:one(l.fill, [...FILLS, "media"], "solid"), alpha:num(l.alpha, 0, 1, 1), tinted:bool(l.tinted),
+      asset:assets[l.asset]?.startsWith(l.type === "video" ? "data:video/" : "data:image/") ? l.asset : "",
+      speed:num(l.speed, .1, 4, 1), trimIn:num(l.trimIn, 0, 3600, 0), vol:num(l.vol, 0, 1, 1), srcLen:num(l.srcLen, 0, 3600, 0), fill:one(l.fill, [...FILLS, "media"], "solid"), alpha:num(l.alpha, 0, 1, 1), tinted:bool(l.tinted),
       media:assets[l.media]?.startsWith("data:image/") ? l.media : "", gtype:one(l.gtype, ["linear","radial","sweep"], "linear"),
       color:color(l.color, "#ffffff"), color2:color(l.color2, "#f2c76e"),
       stroke:num(l.stroke, 0, 40, 0), strokeColor:color(l.strokeColor, "#f2c76e"), shadow:num(l.shadow, 0, 60, 0),

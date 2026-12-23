@@ -43,7 +43,7 @@ const ICONS = {
   template:"M3 4h18v16H3zM3 10h18M10 10v10", text:"M3 19l6-14 6 14M5.5 14h7M16 19v-5a3 3 0 016 0v5M16 17h6", pen:"M3 17c4-9 7-12 9-10s-3 8 0 9 5-7 9-9M3 21h18",
   frame:"M4 3h16v18H4zM8 7h8v10H8z", badge:"M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6z", ribbon:"M3 7h18l-3 4 3 4H3l3-4z", divider:"M2 12h6M16 12h6M12 8l4 4-4 4-4-4z",
   leaf:"M5 19C5 9 11 4 20 4c0 9-5 15-15 15zM5 19l9-9", heart:"M12 20C4 14 3 11 3 8.500a4.500 4.500 0 019-1 4.500 4.500 0 019 1c0 2.500-1 5.500-9 11.500z",
-  rotate:"M9 9h6v6H9zM4 12a8 8 0 0114-5M20 12a8 8 0 01-14 5M18 3v4h-4M6 21v-4h4", resize:"M4 4h16v16H4zM9 15l7-7M11 8h5v5", skew:"M7 6h14l-4 12H3z",
+  cube:"M12 3l8 4.5v9L12 21l-8-4.500v-9zM4 7.500l8 4.500 8-4.500M12 12v9", rotate:"M9 9h6v6H9zM4 12a8 8 0 0114-5M20 12a8 8 0 01-14 5M18 3v4h-4M6 21v-4h4", resize:"M4 4h16v16H4zM9 15l7-7M11 8h5v5", skew:"M7 6h14l-4 12H3z",
   link:"M9 8H7a4 4 0 000 8h2M15 8h2a4 4 0 010 8h-2M8 12h8", unlink:"M9 8H7a4 4 0 000 8h2M15 8h2a4 4 0 010 8h-2", flip:"M4 9h11a5 5 0 010 10M7 5L3 9l4 4M20 15H9M17 11l4 4-4 4", prev:"M15 5l-7 7 7 7", next:"M9 5l7 7-7 7", moment:"M12 3a6 6 0 016 6c0 4-3 7-6 7s-6-3-6-7a6 6 0 016-6zM12 16v2l-2 3", splat:"M12 5a3 3 0 015 3 3 3 0 011 6 3 3 0 01-5 3 3 3 0 01-6-2 3 3 0 01-1-6 3 3 0 016-4zM20 20v.01M4 20v.01", info:"M12 3a9 9 0 100 18 9 9 0 000-18zM12 11v5M12 8v.01", down:"M12 5v14M6 13l6 6 6-6", search:"M11 4a7 7 0 100 14 7 7 0 000-14zM16 16l5 5"
 };
 const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${ICONS[name]}"/></svg>`;
@@ -58,7 +58,9 @@ const playIcon = () => { $("play").innerHTML = $("viewPlay").innerHTML = icon(pl
 /* ---------- drafts and history ---------- */
 function thumbnail(P){
   const full = document.createElement("canvas"), small = document.createElement("canvas");
+  videoClock.passive = true;
   render(full, P, assets, Math.min(P.duration * .75, P.duration));
+  videoClock.passive = false;
   const k = 144 / Math.max(full.width, full.height);
   small.width = full.width * k; small.height = full.height * k;
   small.getContext("2d").drawImage(full, 0, 0, small.width, small.height);
@@ -191,6 +193,7 @@ function musicSheet(){
   slider(form, "Fade in", P.fadeIn, 0, 10, v => P.fadeIn = v);
   slider(form, "Fade out", P.fadeOut, 0, 10, v => P.fadeOut = v);
   slider(form, "Start from", P.musicStart, 0, 600, v => P.musicStart = v);
+  slider(form, "Speed", P.musicSpeed, .25, 4, v => P.musicSpeed = v);
   form.append(h("small", {textContent:"Fades are in seconds. Start from skips that many seconds of the song."}),
     button("Remove music", () => { closeSheet(); act(() => P.music = "")(); }, {className:"big"}),
     button("Done", closeSheet, {className:"big"}));
@@ -201,6 +204,7 @@ function musicSheet(){
 function draw(){
   if (screen === "home") return;
   const view = screen === "viewer";
+  flatten.id = !view && !playing && !recording && (dock === "Edit Points" || gradientShown()) ? sel : "";
   render(view ? $("viewCard") : card, P, assets, T, view || playing || recording ? null : multi ? picked() : layer());
   if (!view) { if (!playing && !recording) drawHandles(); positions(); }
 }
@@ -212,15 +216,15 @@ function loadMusic(){
 }
 function pause(){
   if (!playing) return;
-  playing = false; audio.pause(); playIcon(); draw();
+  playing = false; videoClock.playing = false; pauseVideos(true); audio.pause(); playIcon(); draw();
   if (screen === "editor") renderDock();
 }
 function play(){
   if (playing) return pause();
   if (T >= P.duration - .05) T = 0;
   loadMusic();
-  playing = true; last = performance.now(); playIcon();
-  if (P.music) { const at = P.musicStart + T; audio.currentTime = audio.duration ? at % audio.duration : at; audio.volume = musicGain(P, T); audio.play().catch(() => {}); }
+  playing = true; last = performance.now(); videoClock.playing = true; videoClock.silent = false; playIcon();
+  if (P.music) { const at = P.musicStart + T * P.musicSpeed; audio.preservesPitch = false; audio.playbackRate = P.musicSpeed; audio.currentTime = audio.duration ? at % audio.duration : at; audio.volume = musicGain(P, T); audio.play().catch(() => {}); }
   requestAnimationFrame(tick);
 }
 let drawn = 0;
@@ -228,7 +232,7 @@ function tick(now){
   if (!playing) return;
   T = Math.min(P.duration, T + Math.max(0, now - last) / 1000); last = now;
   if (P.music) audio.volume = musicGain(P, T);
-  if (now - drawn >= 1000 / P.fps - 4 || T >= P.duration) { drawn = now; draw(); }
+  if (now - drawn >= 1000 / P.fps - 4 || T >= P.duration) { drawn = now; videoClock.stamp++; draw(); pauseVideos(); }
   if (T >= P.duration && !recording) return pause();
   requestAnimationFrame(tick);
 }
@@ -259,7 +263,7 @@ function timeline(){
       const m = h("div", {className:"kf"}); m.style.left = t * pps + "px"; clip.append(m);
     }
     const eye = iconButton(L.hidden ? "eyeoff" : "eye", "Show or hide " + L.name, act(() => L.hidden = !L.hidden), {className:"eye"});
-    const dot = h("i"); dot.style.background = L.type === "image" ? "#8a8fa8" : L.fill === "none" || isOpen(L) && L.stroke ? L.strokeColor : L.color;
+    const dot = h("i"); dot.style.background = L.type === "image" || L.type === "video" ? "#8a8fa8" : L.fill === "none" || isOpen(L) && L.stroke ? L.strokeColor : L.color;
     eye.append(dot);
     if (multi) {
       const tick = h("button", {type:"button", className:"eye tick" + (multi.has(L.id) ? " on" : ""), textContent:multi.has(L.id) ? "✓" : "○", onclick:() => toggle(L.id)});
@@ -303,7 +307,9 @@ $("timeline").onpointermove = e => {
   const dt = dx / pps, {L, start, end} = drag, round = v => Math.round(v * 20) / 20;
   if (drag.mode === "scrub") return setTime(drag.T - dt);
   if (drag.mode === "l") {
+    if (L.type === "video") drag.trim ??= L.trimIn;
     L.start = clamp(round(start + dt), 0, end - .1);
+    if (L.type === "video") L.trimIn = +clamp(drag.trim + (L.start - start) * L.speed, 0, 3600).toFixed(3);
     // what is inside a group stays where it is in time
     (L.children || []).forEach((c, i) => { c.start = +(drag.inner[i][0] - (L.start - start)).toFixed(2); c.end = +(drag.inner[i][1] - (L.start - start)).toFixed(2); });
   }
@@ -388,14 +394,14 @@ function layerBar(L){
   const swapWith = j => act(() => { if (P.layers[j]) [P.layers[i], P.layers[j]] = [P.layers[j], P.layers[i]]; });
   const title = back ? h("b", {textContent:dock}) : h("input", {value:L.name, maxLength:40, onchange:e => act(() => L.name = e.target.value.trim() || L.type)()});
   const camera = L.type === "camera";
-  const menu = () => sheet(h("h3", {textContent:L.name}), ...(camera ? [[L.hidden ? "Turn camera on" : "Turn camera off", act(() => L.hidden = !L.hidden)]] : [
+  const menu = () => sheet(h("h3", {textContent:L.name}), ...(camera ? [[L.hidden ? "Turn camera on" : "Turn camera off", act(() => L.hidden = !L.hidden)], ["Copy layer", () => copyLayer(L)]] : [
     ["Flip horizontally", act(() => L.flipX = !L.flipX)], ["Flip vertically", act(() => L.flipY = !L.flipY)],
     ["Fit to frame", act(() => toFrame(L, "fit"))], ["Fill frame", act(() => toFrame(L, "fill"))], ["Stretch to frame", act(() => toFrame(L, "stretch"))],
     ["Select multiple", () => startMulti(L.id)], ["Copy layer", () => copyLayer(L)], ["Paste layer", pasteLayer, !layerClip], ["Paste style", act(() => pasteStyle(L)), !layerClip],
     ["Bring forward", swapWith(i + 1)], ["Send backward", swapWith(i - 1)], [L.hidden ? "Show layer" : "Hide layer", act(() => L.hidden = !L.hidden)]
   ]).map(([label, fn, off]) => button(label, () => { closeSheet(); fn(); }, {className:"big", disabled:!!off})));
   $("layerBar").replaceChildren(iconButton("back", "Back", () => back ? open_("") : select("")), title,
-    iconButton("copy", "Duplicate", () => $("copy").onclick(), {disabled:camera}),
+    iconButton("copy", "Duplicate", () => $("copy").onclick()),
     iconButton("trash", "Delete layer", act(() => { P.layers.splice(i, 1); sel = ""; })),
     iconButton("more", "More", menu));
 }
@@ -439,13 +445,13 @@ function layerTools(parent, L){
   const row = (cls, ...items) => parent.append(h("div", {className:"tools " + cls}, ...items));
   row("cuts",
     tool("trimStart", "Trim start", cut(() => trim(L, T - L.start))),
-    ...(L.type === "camera" ? [] : [tool("split", "Split", cut(() => split(L)))]),
+    tool("split", "Split", cut(() => split(L))),
     tool("trimEnd", "Trim end", cut(() => L.end = +T.toFixed(2))));
   if (L.type === "camera") return row("main",
     tool("move", "Move & Transform", () => open_("Move & Transform")),
     tool("fx", "Effects", () => open_("Effects")));
   row("main",
-    L.type === "group" ? tool("group", "Edit Group", () => enterGroup(L)) : tool("fill", "Color & Fill", () => open_("Color & Fill")),
+    L.type === "group" ? tool("group", "Edit Group", () => enterGroup(L)) : L.type === "video" ? tool("media", "Video", () => open_("Video")) : tool("fill", "Color & Fill", () => open_("Color & Fill")),
     tool("border", "Border & Shadow", () => open_("Border & Shadow")),
     tool("blend", "Blending & Opacity", () => open_("Blending & Opacity")));
   row("more",
@@ -601,7 +607,7 @@ function record(p, points, tol){
 // Writes the group's movement into a layer. A layer's place is rotation × scale × one skew, which can express any combination.
 function bake(L, G){
   const len = L.end - L.start, n = Math.max(1, Math.ceil(len * P.fps)), out = {x:[], y:[], rot:[], sx:[], sy:[], skx:[], opacity:[]};
-  const plain = {...L, fx:[]}, fx = L.flipX ? -1 : 1, fy = L.flipY ? -1 : 1;
+  const plain = {...L, fx:[], z:prop(0)}, fx = L.flipX ? -1 : 1, fy = L.flipY ? -1 : 1;
   let last = null;
   for (let i = 0; i <= n; i++) {
     const u = len * i / n, inside = L.start + u, g = pose(G, G.start + inside), c = pose(plain, inside);
@@ -639,6 +645,7 @@ function inherit(L, G){
 }
 // Puts the layers back looking and moving as the group showed them.
 function ungroup(G){
+  if (["z","rx","ry"].some(n => G[n].v || G[n].k.length)) return status("Reset the group's 3D settings before ungrouping.");
   if (G.mask !== "none" || G.children.some(c => c.mask !== "none")) return status("Turn the mask off before ungrouping.");
   const still = Object.keys(TRANSFORM).every(n => !G[n].k.length && (n === "x" || n === "y" || G[n].v === TRANSFORM[n][3]))
     && !G.flipX && !G.flipY && !G.fx.some(f => MOVEMENT.includes(f.type));
@@ -666,13 +673,17 @@ const pointsOf = L => absolute(pathAt(L, local(L)), L);
 // The box is kept centred on the layer and just large enough for the points.
 function setPoints(L, list){
   list = list.filter(c => c.p.length).map(c => ({c:c.c, p:c.p.map(([x, y, s]) => [clamp(x, -1000, 1000), clamp(y, -1000, 1000), s])}));
-  // with shape keyframes the change goes to the keyframe at the playhead, and all of them share one box
+  // with shape keyframes the change goes to the keyframe at the playhead
   const keys = L.morph.map(k => ({t:k.t, list:absolute(k.p, L)}));
   if (keys.length) {
     const t = local(L), now = keys.find(k => Math.abs(k.t - t) < .06);
     if (now) now.list = list; else keys.push({t, list});
     keys.sort((a, b) => a.t - b.t);
   }
+  fitPoints(L, list, keys);
+}
+// Every keyframe shares one box, just large enough for all of them.
+function fitPoints(L, list, keys){
   const all = (keys.length ? keys.flatMap(k => k.list) : list).flatMap(c => c.p);
   L.w = clamp(2 * Math.max(0, ...all.map(q => Math.abs(q[0]))), 4, 2000); L.h = clamp(2 * Math.max(0, ...all.map(q => Math.abs(q[1]))), 4, 2000);
   const fit = one => one.map(c => ({c:c.c, p:c.p.map(([x, y, s]) => [+(x / L.w).toFixed(5), +(y / L.h).toFixed(5), s])}));
@@ -692,7 +703,13 @@ function shapeKey(L){
     pen.free = false;
   }
 }
-const MORPHING = "Remove the shape keyframes to add or delete points.";
+// A change to which points exist is made to every keyframe, so that they keep blending into each other.
+function everyShape(L, fn){
+  if (!L.morph.length) { const list = pointsOf(L); fn(list); return setPoints(L, list); }
+  const keys = L.morph.map(k => ({t:k.t, list:absolute(k.p, L)}));
+  for (const k of keys) { fn(k.list); k.list = k.list.filter(c => c.p.length); }
+  fitPoints(L, [], keys);
+}
 // Fewer points that keep the shape of a line.
 function simplify(pts, tol){
   if (pts.length < 3) return pts;
@@ -759,14 +776,24 @@ function newDrawing(free){
 }
 const matrixOf = L => layerMatrix(pose(L, T));
 function addContourPoint(L, at){
-  if (L.morph.length) return status(MORPHING);
   const list = pointsOf(L);
   if (!list[pen.contour]) { list.push({c:false, p:[]}); pen.contour = list.length - 1; }
   const c = list[pen.contour];
   if (list.reduce((n, x) => n + x.p.length, 0) >= 1000) return status("A drawing can have 1000 points.");
   const where = pen.point === null ? c.p.length : pen.point + 1;
-  c.p.splice(where, 0, [at[0], at[1], 0]); pen.point = where;
-  setPoints(L, list);
+  pen.point = where;
+  if (!L.morph.length) { c.p.splice(where, 0, [at[0], at[1], 0]); return setPoints(L, list); }
+  // in other keyframes the new point sits between its neighbours, or moves along with the one beside it
+  const n = pen.contour, before = c.p[where - 1], after = c.p[where];
+  everyShape(L, one => {
+    const own = one[n] || (one[n] = {c:false, p:[]});
+    const a = own.p[where - 1], b = own.p[where];
+    const q = a && b ? [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] : a && before ? [a[0] + at[0] - before[0], a[1] + at[1] - before[1]]
+      : b && after ? [b[0] + at[0] - after[0], b[1] + at[1] - after[1]] : [at[0], at[1]];
+    own.p.splice(where, 0, [q[0], q[1], 0]);
+  });
+  const now = pointsOf(L), q = now[n].p[where];
+  q[0] = at[0]; q[1] = at[1]; setPoints(L, now);
 }
 function movePoint(L, x, y){
   const list = pointsOf(L), q = list[pen.contour]?.p[pen.point];
@@ -786,7 +813,7 @@ function penDown(e, p){
       penStroke = null;
       if (line.length > 1) {
         const list = pointsOf(L);
-        if (list.length < 40) { list.push({c:false, p:line.slice(0, 600).map(([x, y]) => [x, y, 1])}); setPoints(L, list); pen.contour = list.length - 1; pen.point = null; }
+        if (list.length < 40) { everyShape(L, one => one.push({c:false, p:line.slice(0, 600).map(([x, y]) => [x, y, 1])})); pen.contour = list.length; pen.point = null; }
       }
       finish();
     };
@@ -829,23 +856,23 @@ function pointsView(parent, L){
   if (!pen) pen = {contour:0, point:null, free:false};
   if (pen.contour > L.path.length) pen.contour = Math.max(0, L.path.length - 1);
   const c = L.path[pen.contour], q = c?.p[pen.point];
-  const edit = fn => act(() => { const list = pointsOf(L); fn(list); setPoints(L, list); })();
+  const edit = fn => act(() => everyShape(L, fn))();
   const tool = (name, label, fn, off) => { const b = h("button", {type:"button", onclick:fn, title:label, disabled:!!off}); b.innerHTML = icon(name) + `<span>${label}</span>`; return b; };
   const body = h("div", {className:"points", id:"dockBody"});
   body.append(h("div", {className:"chips"},
     ...L.path.map((_, i) => button(`Contour ${i + 1}`, () => { pen.contour = i; pen.point = null; renderDock(); draw(); }, {className:i === pen.contour ? "on" : ""})),
-    button("+ Contour", () => { pen.contour = L.path.length; pen.point = null; renderDock(); draw(); }, {className:pen.contour === L.path.length ? "on" : "", disabled:L.path.length >= 40 || !!L.morph.length}),
+    button("+ Contour", () => { pen.contour = L.path.length; pen.point = null; renderDock(); draw(); }, {className:pen.contour === L.path.length ? "on" : "", disabled:L.path.length >= 40}),
     button("◆ Keyframe", act(() => shapeKey(L)), {title:"Shape keyframe", className:L.morph.some(k => Math.abs(k.t - local(L)) < .06) ? "on" : "", disabled:!L.path.length})));
   body.append(h("div", {className:"tools main"},
-    tool("pen", "Freehand", () => { pen.free = !pen.free; pen.point = null; renderDock(); draw(); }, L.morph.length),
+    tool("pen", "Freehand", () => { pen.free = !pen.free; pen.point = null; renderDock(); draw(); }),
     tool("curve", q?.[2] ? "Make corner" : "Make smooth", () => edit(list => { const one = list[pen.contour].p[pen.point]; one[2] = one[2] ? 0 : 1; }), !q),
-    tool("trash", "Delete point", () => { edit(list => list[pen.contour].p.splice(pen.point, 1)); pen.point = null; renderDock(); }, !q || L.morph.length)),
+    tool("trash", "Delete point", () => { edit(list => list[pen.contour].p.splice(pen.point, 1)); pen.point = null; renderDock(); }, !q)),
     h("div", {className:"tools main"},
-    tool("shapes", c?.c ? "Open line" : "Close line", () => edit(list => list[pen.contour].c = !list[pen.contour].c), !c || c.p.length < 3 || L.morph.length),
-    tool("close", "Delete contour", () => { edit(list => list.splice(pen.contour, 1)); pen.contour = 0; pen.point = null; renderDock(); }, !c || L.morph.length),
+    tool("shapes", c?.c ? "Open line" : "Close line", () => edit(list => list[pen.contour].c = !list[pen.contour].c), !c || c.p.length < 3),
+    tool("close", "Delete contour", () => { edit(list => list.splice(pen.contour, 1)); pen.contour = 0; pen.point = null; renderDock(); }, !c),
     tool("back", "Done", () => open_(""))));
   body.firstChild.nextSibling.firstChild.classList.toggle("on", pen.free);
-  const pad = h("div", {className:"pad", textContent:pen.free ? "Draw on the preview" : q ? "Drag here to move the point" : L.morph.length ? "Tap a point to move it" : "Tap the preview to place points"});
+  const pad = h("div", {className:"pad", textContent:pen.free ? "Draw on the preview" : q ? "Drag here to move the point" : "Tap the preview to place points"});
   let from = null;
   pad.onpointerdown = e => { const one = pointsOf(L)[pen.contour]?.p[pen.point]; if (!one || pen.free) return; pad.setPointerCapture(e.pointerId); from = {x:e.clientX, y:e.clientY, px:one[0], py:one[1], moved:false}; };
   pad.onpointermove = e => { if (!from) return; from.moved = true; movePoint(L, from.px + e.clientX - from.x, from.py + e.clientY - from.y); draw(); };
@@ -866,6 +893,7 @@ function trim(L, cut){
     L.morph = [{t:0, p:at}, ...L.morph.filter(k => k.t > cut).map(k => ({t:+(k.t - cut).toFixed(2), p:k.p}))];
     L.path = at;
   }
+  if (L.type === "video") L.trimIn = +clamp(L.trimIn + cut * L.speed, 0, 3600).toFixed(3);
   L.start = +(L.start + cut).toFixed(2);
 }
 function split(L){
@@ -1040,8 +1068,8 @@ function curveView(box_, L, list){
 }
 
 /* ---------- move & transform ---------- */
-const GROUPS = {Position:["x","y"], Rotation:["rot"], Scale:["sx","sy"], Skew:["skx","sky"]};
-const MODES = [["Position","move"], ["Rotation","rotate"], ["Scale","resize"], ["Skew","skew"]];
+const GROUPS = {Position:["x","y"], Rotation:["rot"], Scale:["sx","sy"], Skew:["skx","sky"], "3D":["z","rx","ry"]};
+const MODES = [["Position","move"], ["Rotation","rotate"], ["Scale","resize"], ["Skew","skew"], ["3D","cube"]];
 // Scale also carries the overall zoom that presets and pinching animate.
 const group = L => [...GROUPS[moveTab].map(n => L[n]), ...(moveTab === "Scale" && L.scale.k.length ? [L.scale] : [])];
 const moved_ = () => { commit(); timeline(); renderDock(); };
@@ -1089,9 +1117,9 @@ function transformView(box_, L){
     iconButton("curve", "Curve", () => { curveOpen = true; renderDock(); }, {disabled:!list.some(p => p.k.length > 1)}),
     iconButton("more", "Transform menu", () => popup(box_, [
       ["Reset " + moveTab, reset(moveTab === "Scale" ? ["sx","sy","scale"] : own)],
-      ["Reset Transform", reset(["x","y","rot","scale","sx","sy","skx","sky"])]])));
+      ["Reset Transform", reset(Object.keys(TRANSFORM).filter(n => n !== "opacity"))]])));
   const middle = h("div", {className:"transform", id:"dockBody"});
-  const right = h("div", {className:"side"}, ...MODES.map(([mode, name]) =>
+  const right = h("div", {className:"side modeSide"}, ...MODES.filter(([mode]) => mode !== "3D" || L.type !== "camera").map(([mode, name]) =>
     iconButton(name, mode, () => { moveTab = mode; renderDock(); }, {className:moveTab === mode ? "on" : ""})));
   box_.append(left, middle, right);
 
@@ -1145,6 +1173,14 @@ function transformView(box_, L){
       rulers.push(bigRuler(label, () => ({value:value(L[n], local(L)), step:.4}), v => { setTransform(L, n, v); boxes[n].show(value(L[n], local(L))); }, n === "sky" ? "white" : ""));
     }
     middle.append(h("div", {className:"values"}, boxes.skx.el, boxes.sky.el), ...rulers);
+  }
+  if (moveTab === "3D") {
+    const boxes = {}, rulers = [];
+    for (const [n, label, unit, step] of [["z","Depth","",3], ["rx","X Rotate","°",.6], ["ry","Y Rotate","°",.6]]) {
+      boxes[n] = valueBox(label, value(L[n], t), unit, n === "z", v => setTransform(L, n, v));
+      rulers.push(bigRuler(label, () => ({value:value(L[n], local(L)), step}), v => { setTransform(L, n, clamp(v, TRANSFORM[n][1], TRANSFORM[n][2])); boxes[n].show(value(L[n], local(L))); }, n === "z" ? "" : "white"));
+    }
+    middle.append(h("div", {className:"values three"}, boxes.z.el, boxes.rx.el, boxes.ry.el), ...rulers);
   }
 }
 const chips = (parent, list) => parent.append(h("div", {className:"chips"}, ...list));
@@ -1266,7 +1302,21 @@ function pickColor(e){
   applyColor("#" + [d[0], d[1], d[2]].map(n => n.toString(16).padStart(2, "0")).join(""));
 }
 
+function setSpeed(L, v){
+  // the same part of the video stays in the clip, so a faster clip is shorter
+  const source = (L.end - L.start) * L.speed;
+  L.speed = clamp(+v.toFixed(2), .1, 4);
+  L.end = +clamp(L.start + source / L.speed, L.start + .1, P.duration).toFixed(2);
+}
+const SPEEDS = [.25, .5, 1, 1.5, 2, 4];
 const panels = {
+  "Video"(el, L){
+    el.append(h("div", {className:"pick"}, h("small", {textContent:"Speed"}), ...SPEEDS.map(v => button(v + "×", act(() => setSpeed(L, v)), {className:L.speed === v ? "on" : ""}))));
+    slider(el, "Speed", L.speed, .1, 4, v => setSpeed(L, v));
+    slider(el, "Volume", Math.round(L.vol * 100), 0, 100, v => L.vol = v / 100);
+    slider(el, "Start in video", L.trimIn, 0, Math.max(.1, Math.min(600, L.srcLen)), v => L.trimIn = v);
+    el.append(h("small", {textContent:`The video is ${L.srcLen.toFixed(1)} s long.`}));
+  },
   "Edit"(el, L){
     if (L.type === "text") {
       field(el, "Text", h("textarea", {dir:"auto", rows:3, value:L.text, maxLength:300, oninput:e => { L.text = e.target.value; draw(); }, onchange:() => { commit(); timeline(); }}));
@@ -1438,11 +1488,12 @@ function effectBrowser(L){
 
 /* ---------- add menu ---------- */
 function addCamera(){
-  const found = P.layers.find(l => l.type === "camera");
+  const found = cameraOf(P, T);
   if (found) return select(found.id);
   if (P.layers.length >= 100) return status("A project can have 100 layers.");
   pause();
-  const L = newLayer("camera", {name:"Camera", start:0, end:P.duration});
+  const count = P.layers.filter(l => l.type === "camera").length;
+  const L = newLayer("camera", {name:"Camera " + (count + 1), start:count ? +Math.min(T, P.duration - .5).toFixed(2) : 0, end:P.duration});
   P.layers.push(L); commit(); select(L.id);
 }
 function add(type, extra){
@@ -1497,7 +1548,7 @@ function addPanel(parent){
     const [font, list] = PHRASES[phraseGroup];
     for (const text of list) grid.append(button(text, () => add("text", {name:phraseGroup, text, font, size:64, color:"#f2c76e"}), {className:"phrase " + font, dir:"rtl"}));
   }
-  if (tab === "Media") grid.append(button("Choose photo or PNG", () => $("imageInput").click()));
+  if (tab === "Media") grid.append(button("Choose photo or PNG", () => $("imageInput").click()), button("Choose video", () => $("videoInput").click()));
   if (tab === "Audio") grid.append(button("Choose music", () => $("musicInput").click()));
   if (tab === "Text") for (const [label, extra] of [["Heading",{size:80,bold:true}], ["Body",{size:36}], ["Script",{size:64,font:"cursive"}], ["Urdu",{size:56,font:"nastaliq",text:"اپنا متن لکھیں"}], ["Arabic",{size:56,font:"naskh",text:"اكتب النص هنا"}]])
     grid.append(button(label, () => { add("text", {name:label, ...extra}); open_("Edit"); }));
@@ -1623,6 +1674,27 @@ $("imageInput").onchange = async e => {
     add("image", {name:"Photo", asset:id, w:Math.round(w * fit), h:Math.round(hh * fit)});
   } catch (err) { status("Could not read that image."); }
 };
+const MAX_VIDEO = 30 * 1024 * 1024;
+$("videoInput").onchange = async e => {
+  const f = e.target.files[0]; e.target.value = "";
+  if (!f || screen !== "editor") return;
+  if (f.size > MAX_VIDEO) return status("Video file is larger than 30 MB.");
+  let url = await readFile(f, "readAsDataURL");
+  // some phones give no type for a video file
+  const kind = /\.webm$/i.test(f.name) ? "webm" : "mp4";
+  if (!/^data:video\/(mp4|webm|quicktime|3gpp);base64,/.test(url)) url = `data:video/${kind};base64,` + url.slice(url.indexOf(",") + 1);
+  const probe = document.createElement("video");
+  probe.preload = "auto"; probe.muted = true;
+  try {
+    await new Promise((ok, no) => { probe.onloadeddata = ok; probe.onerror = no; probe.src = blobUrl(url); });
+    if (!probe.videoWidth || !Number.isFinite(probe.duration)) throw new Error("no picture");
+  } catch (err) { return status("This phone cannot play that video."); }
+  const id = uid(); assets[id] = url;
+  const [W, H] = stageSize(P), k = Math.min(W / probe.videoWidth, H / probe.videoHeight), start = +clamp(T, 0, P.duration - .5).toFixed(2);
+  add("video", {name:"Video", asset:id, w:Math.round(probe.videoWidth * k), h:Math.round(probe.videoHeight * k), srcLen:+probe.duration.toFixed(2),
+    end:+Math.min(P.duration, start + probe.duration).toFixed(2)});
+  status(probe.duration > P.duration - start + .1 ? "Video added. Make the project longer in settings to see all of it." : "Video added.");
+};
 $("musicInput").onchange = async e => {
   const f = e.target.files[0]; e.target.value = "";
   if (!f || screen !== "editor") return;
@@ -1670,6 +1742,15 @@ function exportSheet(){
     pick(".tmrm  —  Editable template", "XML project file. Anyone who imports it gets their own editable copy.", () => format(".tmrm")),
     pick("Video", "Plays without the app", () => { closeSheet(); exportVideo(); }));
 }
+// The videos that will be heard, with their times in the whole project.
+function videoClips(list, offset, from, to){
+  return list.filter(l => !l.hidden).flatMap(L => {
+    const s = offset + L.start, a = Math.max(from, s), b = Math.min(to, offset + L.end);
+    if (b - a < .05) return [];
+    if (L.type === "group") return videoClips(L.children, s, a, b);
+    return L.type === "video" && L.vol > 0 ? [{L, from:a, to:b, skip:L.trimIn + (a - s) * L.speed}] : [];
+  });
+}
 async function exportVideo(){
   if (recording) return;
   if (!window.MediaRecorder || !card.captureStream) return status("This phone cannot record video. Update Android System WebView.");
@@ -1680,29 +1761,47 @@ async function exportVideo(){
   let ctx;
   try {
     T = 0; draw();
-    const stream = card.captureStream(P.fps);
-    if (P.music) {
+    const stream = card.captureStream(P.fps), sounds = [];
+    const clips = videoClips(P.layers, 0, 0, P.duration);
+    if (P.music || clips.length) {
       ctx = new AudioContext(); await ctx.resume();
-      const level = ctx.createGain(), out = ctx.createMediaStreamDestination(), src = ctx.createBufferSource();
-      const data = assets[P.music], bytes = Uint8Array.from(atob(data.slice(data.indexOf(",") + 1)), c => c.charCodeAt(0));
-      src.buffer = await ctx.decodeAudioData(bytes.buffer);
-      src.loop = true; src.connect(level); level.connect(out);
-      level.gain.setValueCurveAtTime(Float32Array.from({length:601}, (_, i) => musicGain(P, P.duration * i / 600)), ctx.currentTime, P.duration);
-      src.start(0, P.musicStart % src.buffer.duration);
+      const out = ctx.createMediaStreamDestination();
+      const decode = data => ctx.decodeAudioData(Uint8Array.from(atob(data.slice(data.indexOf(",") + 1)), c => c.charCodeAt(0)).buffer);
+      const source = (buffer, rate) => {
+        const src = ctx.createBufferSource(), level = ctx.createGain();
+        src.buffer = buffer; src.playbackRate.value = rate; src.connect(level); level.connect(out);
+        return [src, level.gain];
+      };
+      if (P.music) {
+        const [src, gain] = source(await decode(assets[P.music]), P.musicSpeed);
+        src.loop = true;
+        sounds.push(at => {
+          gain.setValueCurveAtTime(Float32Array.from({length:601}, (_, i) => musicGain(P, P.duration * i / 600)), at, P.duration);
+          src.start(at, P.musicStart % src.buffer.duration);
+        });
+      }
+      for (const c of clips) {
+        let buffer;
+        try { buffer = await decode(assets[c.L.asset]); } catch (e) { continue; } // a video without sound
+        const [src, gain] = source(buffer, c.L.speed);
+        gain.value = c.L.vol;
+        if (c.skip < buffer.duration) sounds.push(at => src.start(at + c.from, c.skip, (c.to - c.from) * c.L.speed));
+      }
       out.stream.getAudioTracks().forEach(t => stream.addTrack(t));
     }
     const rec = new MediaRecorder(stream, {mimeType:type, videoBitsPerSecond:P.res * 8000}), chunks = [];
     rec.ondataavailable = e => e.data.size && chunks.push(e.data);
     const stopped = new Promise(ok => rec.onstop = ok);
     rec.start(500);
-    playing = true; last = performance.now(); requestAnimationFrame(tick);
+    for (const start of sounds) start(ctx.currentTime);
+    playing = true; videoClock.playing = true; videoClock.silent = true; last = performance.now(); requestAnimationFrame(tick);
     await new Promise(ok => setTimeout(ok, P.duration * 1000 + 150));
     rec.stop(); await stopped;
     const blob = new Blob(chunks, {type:type.split(";")[0]});
     await deliver(blob, fileName(blob.type.includes("mp4") ? ".mp4" : ".webm"), "video");
     status("Video ready.");
   } catch (e) { status("Video export failed: " + e.message); }
-  playing = false; recording = false; document.body.style.pointerEvents = "";
+  playing = false; videoClock.playing = false; pauseVideos(true); recording = false; document.body.style.pointerEvents = "";
   if (ctx) ctx.close();
   refresh();
 }
@@ -1762,7 +1861,7 @@ $("toStart").onclick = () => { pause(); setTime(0); renderDock(); };
 $("toEnd").onclick = () => { pause(); setTime(P.duration); renderDock(); };
 $("undo").onclick = () => travel(undoStack, redoStack);
 $("redo").onclick = () => travel(redoStack, undoStack);
-$("copy").onclick = () => { const L = layer(); if (!L) return pasteLayer(); if (L.type === "camera") return status("A project has one camera."); act(() => {
+$("copy").onclick = () => { const L = layer(); if (!L) return pasteLayer(); act(() => {
   const c = JSON.parse(JSON.stringify(L)); c.id = uid(); P.layers.splice(P.layers.indexOf(L) + 1, 0, c); sel = c.id;
 })(); };
 $("zoom").onclick = () => { pps = pps >= 120 ? 30 : pps * 2; timeline(); };

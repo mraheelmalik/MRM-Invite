@@ -14,6 +14,51 @@ function image(assets, id){
   if (!im || im.src !== src) { im = images[id] = new Image(); im.onload = () => redraw(); im.src = src; }
   return im.complete && im.width ? im : null;
 }
+// Video layers: each has its own element, moved to the moment being drawn.
+const videos = new Map(), videoUrls = new Map();
+const videoClock = {playing:false, silent:false, passive:false, stamp:0};
+function blobUrl(data){
+  if (!videoUrls.has(data)) {
+    const comma = data.indexOf(","), bytes = Uint8Array.from(atob(data.slice(comma + 1)), c => c.charCodeAt(0));
+    videoUrls.set(data, URL.createObjectURL(new Blob([bytes], {type:data.slice(5, data.indexOf(";"))})));
+  }
+  return videoUrls.get(data);
+}
+function videoFrame(L, assets, t){
+  const data = assets[L.asset];
+  if (!data) return null;
+  let v = videos.get(L.id);
+  if (!v || v.data !== data) {
+    const el = document.createElement("video");
+    el.muted = true; el.playsInline = true; el.preload = "auto"; el.preservesPitch = false;
+    const entry = {el, data, still:null};
+    // the last frame is kept to show while the video is moving to another moment
+    el.onloadeddata = el.onseeked = () => {
+      if (!entry.still) entry.still = document.createElement("canvas");
+      entry.still.width = el.videoWidth; entry.still.height = el.videoHeight;
+      entry.still.getContext("2d").drawImage(el, 0, 0);
+      if (!videoClock.playing) redraw();
+    };
+    el.src = blobUrl(data);
+    videos.set(L.id, v = entry);
+  }
+  const el = v.el; v.used = videoClock.stamp;
+  // a draft thumbnail must not move the video away from what the preview shows
+  if (videoClock.passive || el.readyState < 1) return el.readyState >= 2 && !el.seeking ? el : v.still;
+  const end = Math.max(0, (el.duration || L.srcLen) - .05), want = clamp(L.trimIn + t * L.speed, 0, end);
+  if (videoClock.playing && want < end) {
+    el.playbackRate = L.speed; el.volume = L.vol; el.muted = videoClock.silent || L.vol === 0;
+    if (el.paused) { el.currentTime = want; el.play().catch(() => {}); }
+    else if (Math.abs(el.currentTime - want) > .3) el.currentTime = want;
+  } else {
+    if (!el.paused) el.pause();
+    if (Math.abs(el.currentTime - want) > .02 && !el.seeking) el.currentTime = want;
+  }
+  return el.readyState >= 2 && !el.seeking ? el : v.still;
+}
+// Stops every video that the last drawing did not use, or all of them.
+function pauseVideos(all){ for (const v of videos.values()) if (all || v.used !== videoClock.stamp) v.el.pause(); }
+
 function chromaKey(im, id, color, tolerance){
   const key = `${color}:${Math.round(tolerance / 5)}`;
   if (keyed[id]?.key === key && keyed[id].src === im.src) return keyed[id].canvas;
@@ -233,7 +278,7 @@ function tintImage(im, L, T, assets){
 // Position, size and visibility of a layer at a moment, after movement effects.
 function pose(L, T){
   const t = T - L.start;
-  const m = {x:value(L.x, t), y:value(L.y, t), s:value(L.scale, t), r:value(L.rot, t), o:value(L.opacity, t), sx:value(L.sx, t) * (L.flipX ? -1 : 1), sy:value(L.sy, t) * (L.flipY ? -1 : 1), kx:value(L.skx, t), ky:value(L.sky, t),
+  const m = {x:value(L.x, t), y:value(L.y, t), s:value(L.scale, t), r:value(L.rot, t), o:value(L.opacity, t), sx:value(L.sx, t) * (L.flipX ? -1 : 1), sy:value(L.sy, t) * (L.flipY ? -1 : 1), kx:value(L.skx, t), ky:value(L.sky, t), z:value(L.z, t), rx:value(L.rx, t), ry:value(L.ry, t),
     filters:[], reveal:[], shine:null, glow:0, draw:null, copies:1, dx:0, dy:0, from:0, to:1, chroma:null};
   for (const f of L.fx) {
     const v = n => value(f.p[n], t), wave = n => Math.sin(t * v(n) * Math.PI * 2);
@@ -267,8 +312,11 @@ function pose(L, T){
 }
 
 const skew = m => [1, Math.tan(m.ky * Math.PI / 180), Math.tan(m.kx * Math.PI / 180), 1, 0, 0];
+// Where the camera is; layers further away move and grow less around this point.
+const eye = {x:0, y:0};
+const depth = m => 1200 / (1200 + m.z);
 // From a layer's own coordinates to the picture's.
-const layerMatrix = m => new DOMMatrix().translate(m.x, m.y).rotate(m.r).scale(m.s * m.sx, m.s * m.sy).multiply(new DOMMatrix(skew(m)));
+const layerMatrix = m => new DOMMatrix().translate(eye.x, eye.y).scale(depth(m)).translate(-eye.x, -eye.y).translate(m.x, m.y).rotate(m.r).scale(m.s * m.sx, m.s * m.sy).multiply(new DOMMatrix(skew(m)));
 const onPicture = (M, x, y) => [M.a * x + M.c * y + M.e, M.b * x + M.d * y + M.f];
 
 // Whole lines are drawn so the browser shapes and orders every script correctly.
@@ -311,12 +359,17 @@ function around(points){
   return xs.length ? [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] : null;
 }
 // The area a layer paints at a moment, in the coordinates it is placed in, with room for shadow and blur.
+function inside(fn){
+  const x = eye.x, y = eye.y;
+  eye.x = eye.y = 0;
+  try { return fn(); } finally { eye.x = x; eye.y = y; }
+}
 function area(L, T){
   if (L.hidden || T < L.start || T > L.end) return null;
   const m = pose(L, T);
   let inner;
   if (L.type === "group") {
-    const parts = L.children.map(c => area(c, T - L.start)).filter(Boolean);
+    const parts = inside(() => L.children.map(c => area(c, T - L.start))).filter(Boolean);
     inner = around(parts.flatMap(([a, b, c, d]) => [[a, b], [c, d]]));
   } else {
     const [w, h] = box(L), pad = (L.stroke || 0) * 2 + 20 + Math.max(w, h) * .1;
@@ -330,7 +383,7 @@ function area(L, T){
 }
 const buffers = {};
 function groupPicture(L, m, T, assets, k, view){
-  const parts = L.children.map(c => area(c, T - L.start)).filter(Boolean);
+  const parts = inside(() => L.children.map(c => area(c, T - L.start))).filter(Boolean);
   const content = around(parts.flatMap(([a, b, c, d]) => [[a, b], [c, d]]));
   if (!content) return null;
   // the part of the group's own space that the picture can show
@@ -351,7 +404,7 @@ function groupPicture(L, m, T, assets, k, view){
   c.width = Math.max(1, Math.ceil(w * res)); c.height = Math.max(1, Math.ceil(h * res));
   const g = c.getContext("2d");
   g.setTransform(res, 0, 0, res, -x0 * res, -y0 * res);
-  drawList(g, L.children, T - L.start, assets, res, [x0, y0, x1, y1]);
+  inside(() => drawList(g, L.children, T - L.start, assets, res, [x0, y0, x1, y1]));
   return [c, x0, y0, c.width / res, c.height / res];
 }
 // Spare canvases the size of the one being drawn on, for work that must be combined in one step.
@@ -371,6 +424,9 @@ function stamp(g, x, blend = "source-over"){
 const shown = (L, T) => !L.hidden && T >= L.start && T <= L.end;
 // A mask layer is not seen itself: it keeps, or cuts away, what is below it in the same list.
 function drawList(g, list, T, assets, k, view){
+  // without masks, layers placed further away are drawn first
+  if (!list.some(L => L.mask !== "none") && list.some(L => L.z.v || L.z.k.length))
+    list = list.map(L => [L, value(L.z, T - L.start)]).sort((a, b) => b[1] - a[1]).map(x => x[0]);
   let last = -1;
   list.forEach((L, i) => { if (L.mask !== "none" && shown(L, T)) last = i; });
   if (last >= 0) {
@@ -406,7 +462,75 @@ function drawLayer(g, L, T, assets, k, view){
   if (!shown(L, T)) return;
   if (L.morph.length) L = {...L, path:pathAt(L, T - L.start)};
   const m = pose(L, T);
-  if (!m.shine) return paintLayer(g, L, m, T, assets, k, view, L.blend);
+  if (!tiltOf(L, m)) return flatLayer(g, L, m, T, assets, k, view, L.blend);
+  // drawn flat on a larger canvas first, then turned in space about the layer's centre
+  const sheet = tiltSheet[tilts] || (tiltSheet[tilts] = document.createElement("canvas"));
+  const W = g.canvas.width, H = g.canvas.height, px = Math.round(W * .3), py = Math.round(H * .3), M = g.getTransform();
+  sheet.width = W + px * 2; sheet.height = H + py * 2;
+  const flat = sheet.getContext("2d");
+  flat.setTransform(M.a, M.b, M.c, M.d, M.e + px, M.f + py);
+  const wide = [view[0] - (view[2] - view[0]) * .3, view[1] - (view[3] - view[1]) * .3, view[2] + (view[2] - view[0]) * .3, view[3] + (view[3] - view[1]) * .3];
+  tilts++;
+  flatLayer(flat, L, m, T, assets, k, wide, "source-over");
+  tilts--;
+  const centre = M.multiply(layerMatrix(m));
+  warp(g, sheet, px, py, centre.e, centre.f, m.rx * Math.PI / 180, m.ry * Math.PI / 180, L.blend);
+}
+// The layer whose points or handles are being edited is shown flat, so that they sit on it.
+const flatten = {id:""};
+const tiltOf = (L, m) => L.id !== flatten.id && !!(m.rx % 360 || m.ry % 360);
+const tiltSheet = [];
+let tilts = 0, tiltGL = null;
+function tilter(){
+  if (tiltGL !== null) return tiltGL;
+  const canvas = document.createElement("canvas"), gl = canvas.getContext("webgl");
+  if (!gl) return tiltGL = false;
+  const shader = (type, source) => { const s = gl.createShader(type); gl.shaderSource(s, source); gl.compileShader(s); return s; };
+  const program = gl.createProgram();
+  gl.attachShader(program, shader(gl.VERTEX_SHADER, `attribute vec2 uv; uniform vec2 size, sheet, pad, mid, rx, ry; uniform float far; varying vec2 at;
+    void main(){
+      at = uv;
+      vec2 d = uv * sheet - pad - mid;
+      float y = d.y * rx.x, z = d.y * rx.y, x = d.x * ry.x + z * ry.y, depth = z * ry.x - d.x * ry.y;
+      float w = (far + depth) / far;
+      vec2 s = mid * w + vec2(x, y);
+      gl_Position = vec4(s.x / size.x * 2.0 - w, w - s.y / size.y * 2.0, 0.0, w);
+    }`));
+  gl.attachShader(program, shader(gl.FRAGMENT_SHADER, "precision mediump float; uniform sampler2D picture; varying vec2 at; void main(){ gl_FragColor = texture2D(picture, at); }"));
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return tiltGL = false;
+  gl.useProgram(program);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0,0, 1,0, 0,1, 1,1]), gl.STATIC_DRAW);
+  const uv = gl.getAttribLocation(program, "uv");
+  gl.enableVertexAttribArray(uv); gl.vertexAttribPointer(uv, 2, gl.FLOAT, false, 0, 0);
+  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+  for (const [key, val] of [[gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR]]) gl.texParameteri(gl.TEXTURE_2D, key, val);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+  const where = Object.fromEntries(["size","sheet","pad","mid","rx","ry","far"].map(n => [n, gl.getUniformLocation(program, n)]));
+  return tiltGL = {canvas, gl, where};
+}
+function warp(g, sheet, px, py, cx, cy, rx, ry, blend){
+  const W = g.canvas.width, H = g.canvas.height, t = tilter();
+  g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = blend;
+  if (t) {
+    const {canvas, gl, where} = t;
+    if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
+    gl.viewport(0, 0, W, H); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sheet);
+    gl.uniform2f(where.size, W, H); gl.uniform2f(where.sheet, sheet.width, sheet.height); gl.uniform2f(where.pad, px, py); gl.uniform2f(where.mid, cx, cy);
+    gl.uniform2f(where.rx, Math.cos(rx), Math.sin(rx)); gl.uniform2f(where.ry, Math.cos(ry), Math.sin(ry));
+    gl.uniform1f(where.far, Math.hypot(W, H) * 1.2);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    g.drawImage(canvas, 0, 0);
+  } else {
+    // without WebGL the turn is shown without perspective
+    g.translate(cx, cy); g.scale(Math.cos(ry) || .001, Math.cos(rx) || .001); g.translate(-cx - px, -cy - py); g.drawImage(sheet, 0, 0);
+  }
+  g.restore();
+}
+function flatLayer(g, L, m, T, assets, k, view, blend){
+  if (!m.shine) return paintLayer(g, L, m, T, assets, k, view, blend);
   const own = borrow(g);
   paintLayer(own, L, m, T, assets, k, view, "source-over");
   // a slanted band of light crossing the layer, only where the layer has something
@@ -417,11 +541,12 @@ function drawLayer(g, L, T, assets, k, view){
     light.addColorStop(0, "rgba(255,255,255,0)"); light.addColorStop(.5, `rgba(255,255,255,${m.shine.strength})`); light.addColorStop(1, "rgba(255,255,255,0)");
     own.setTransform(1, 0, 0, 1, 0, 0); own.globalCompositeOperation = "source-atop"; own.fillStyle = light; own.fillRect(0, 0, own.canvas.width, own.canvas.height);
   }
-  stamp(g, own, L.blend);
+  stamp(g, own, blend);
 }
 function paintLayer(g, L, m, T, assets, k, view, blend){
   for (let c = 0; c < m.copies; c++) {
     g.save();
+    if (m.z) { g.translate(eye.x, eye.y); g.scale(depth(m), depth(m)); g.translate(-eye.x, -eye.y); }
     g.translate(m.x + m.dx * c, m.y + m.dy * c); g.rotate(m.r * Math.PI / 180); g.scale(m.s * m.sx, m.s * m.sy); g.transform(...skew(m));
     g.globalAlpha = clamp(m.o, 0, 1);
     g.globalCompositeOperation = blend;
@@ -435,11 +560,12 @@ function paintLayer(g, L, m, T, assets, k, view, blend){
       const drawn = groupPicture(L, m, T, assets, k, view);
       if (drawn) g.drawImage(...drawn);
     } else if (L.type === "text") drawText(g, L, m, T, assets);
-    else if (L.type === "image") {
-      let im = image(assets, L.asset);
+    else if (L.type === "image" || L.type === "video") {
+      let im = L.type === "video" ? videoFrame(L, assets, T - L.start) : image(assets, L.asset);
+      if (!im && L.type === "video") { g.fillStyle = "#3a3f55"; g.fillRect(-L.w/2, -L.h/2, L.w, L.h); }
       if (im) {
-        if (m.chroma) im = chromaKey(im, L.asset, ...m.chroma);
-        if (L.tinted) im = tintImage(im, L, T, assets);
+        if (m.chroma && L.type === "image") im = chromaKey(im, L.asset, ...m.chroma);
+        if (L.tinted && L.type === "image") im = tintImage(im, L, T, assets);
         g.drawImage(im, -L.w/2, -L.h/2, L.w, L.h);
         if (L.stroke) {
           const by = L.strokeAlign === "outside" ? L.stroke / 2 : L.strokeAlign === "inside" ? -L.stroke / 2 : 0;
@@ -465,33 +591,54 @@ function render(canvas, p, assets, T, selected){
   const g = canvas.getContext("2d");
   g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, cw, ch);
   g.setTransform(k, 0, 0, k, cw / 2, ch / 2);
-  if (p.bg !== "none") {
-    g.fillStyle = paint(g, p.bg, p.bg1, p.bg2, 90, W, H);
-    g.fillRect(-W/2, -H/2, W, H);
-  }
-  if (p.particles !== "none") for (let i = 0; i < 60; i++) {
-    g.save();
-    g.translate((i * 104.9) % W - W/2 + Math.sin(T * 1.3 + i) * 22, ((i * 181.3) + T * (45 + (i % 7) * 12)) % (H + 80) - H/2 - 40);
-    g.rotate(T * (1 + i % 3) + i); g.globalAlpha = .6; g.fillStyle = i % 3 ? p.particleColor : "#ffffff";
-    if (p.particles === "confetti") g.fillRect(-6, -3, 12, 7);
-    else { g.beginPath(); g.ellipse(0, 0, p.particles === "snow" ? 4 : 8, 4, 0, 0, 7); g.fill(); }
-    g.restore();
-  }
-  // the camera moves every layer together; the background and particles stay
+  // the camera moves the whole scene, background and particles included
+  const spot = cameraOf(p, T), lens = spot ? pose(spot, T) : null;
+  eye.x = lens ? lens.x : 0; eye.y = lens ? lens.y : 0;
   const cam = cameraMatrix(p, T), back = cam.inverse(), edge = [-W / 2, -H / 2, W / 2, H / 2];
   const view = around(corners(back, ...edge)) || edge;
   g.save(); g.transform(cam.a, cam.b, cam.c, cam.d, cam.e, cam.f);
+  if (p.bg !== "none") {
+    g.fillStyle = paint(g, p.bg, p.bg1, p.bg2, 90, W, H);
+    g.fillRect(view[0] - 2, view[1] - 2, view[2] - view[0] + 4, view[3] - view[1] + 4);
+  }
+  if (p.particles !== "none") {
+    // the same pattern repeats over whatever the camera can see
+    const tile = (v, size) => clamp(Math.floor((v + size / 2) / size) || 0, -2, 2), tall = H + 80;
+    for (let ox = tile(view[0], W); ox <= tile(view[2], W); ox++) for (let oy = tile(view[1], tall); oy <= tile(view[3], tall); oy++)
+      for (let i = 0; i < 60; i++) {
+        g.save();
+        g.translate(ox * W + (i * 104.9) % W - W/2 + Math.sin(T * 1.3 + i) * 22, oy * tall + ((i * 181.3) + T * (45 + (i % 7) * 12)) % tall - H/2 - 40);
+        g.rotate(T * (1 + i % 3) + i); g.globalAlpha = .6; g.fillStyle = i % 3 ? p.particleColor : "#ffffff";
+        if (p.particles === "confetti") g.fillRect(-6, -3, 12, 7);
+        else { g.beginPath(); g.ellipse(0, 0, p.particles === "snow" ? 4 : 8, 4, 0, 0, 7); g.fill(); }
+        g.restore();
+      }
+  }
   drawList(g, p.layers.filter(L => L.type !== "camera"), T, assets, k, view);
   for (const one of [].concat(selected || [])) if (one.type !== "camera" && T >= one.start && T <= one.end) {
     const M = layerMatrix(pose(one, T)), [w, h] = box(one);
     g.save(); g.strokeStyle = "#31f5ad"; g.lineWidth = 3; g.setLineDash([12, 8]);
-    g.beginPath(); [[-1,-1],[1,-1],[1,1],[-1,1]].forEach(([x, y], i) => g[i ? "lineTo" : "moveTo"](...onPicture(M, x * w / 2, y * h / 2)));
+    const m = pose(one, T);
+    let quad = [[-1,-1],[1,-1],[1,1],[-1,1]].map(([x, y]) => onPicture(M, x * w / 2, y * h / 2));
+    if (tiltOf(one, m)) {
+      // the outline follows the layer as it is turned in space
+      const S = g.getTransform(), C = S.multiply(M), far = Math.hypot(g.canvas.width, g.canvas.height) * 1.2, a = m.rx * Math.PI / 180, b = m.ry * Math.PI / 180;
+      quad = quad.map(q => {
+        const [px, py] = onPicture(S, ...q), dx = px - C.e, dy = py - C.f, y = dy * Math.cos(a), z = dy * Math.sin(a);
+        const x = dx * Math.cos(b) + z * Math.sin(b), f = far / (far + z * Math.cos(b) - dx * Math.sin(b));
+        return [C.e + x * f, C.f + y * f];
+      });
+      g.setTransform(1, 0, 0, 1, 0, 0);
+    }
+    g.beginPath(); quad.forEach((q, i) => g[i ? "lineTo" : "moveTo"](...q));
     g.closePath(); g.stroke(); g.restore();
   }
   g.restore();
 }
+// With several cameras at the same moment, the one on top of the timeline is used.
+const cameraOf = (p, T) => p.layers.findLast(l => l.type === "camera" && shown(l, T));
 function cameraMatrix(p, T){
-  const L = p.layers.find(l => l.type === "camera" && shown(l, T));
+  const L = cameraOf(p, T);
   if (!L) return new DOMMatrix();
   const m = pose(L, T);
   return new DOMMatrix().scale(m.s * m.sx || .001, m.s * m.sy || .001).rotate(-m.r).translate(-m.x, -m.y);
