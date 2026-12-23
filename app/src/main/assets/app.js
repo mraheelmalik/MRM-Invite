@@ -5,7 +5,7 @@ const card = $("card");
 
 let screen = "home", P = newProject(), assets = {}, draftId = "";
 let T = 0, playing = false, last = 0, recording = false, sel = "", pps = 60;
-let dock = "", tab = "Shape", fxIndex = 0, active = "", curveOpen = false, moveTab = "Position";
+let dock = "", tab = "Shape", fxIndex = 0, active = "", curveOpen = false, moveTab = "Position", linkSize = true, sizeAxis = "sx", curveClip = null;
 let props = []; // animatable controls in the open panel
 let undoStack = [], redoStack = [], committed = "", saveTimer = 0;
 const audio = new Audio(); audio.loop = true;
@@ -41,7 +41,8 @@ const ICONS = {
   template:"M3 4h18v16H3zM3 10h18M10 10v10", text:"M3 19l6-14 6 14M5.5 14h7M16 19v-5a3 3 0 016 0v5M16 17h6", pen:"M3 17c4-9 7-12 9-10s-3 8 0 9 5-7 9-9M3 21h18",
   frame:"M4 3h16v18H4zM8 7h8v10H8z", badge:"M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6z", ribbon:"M3 7h18l-3 4 3 4H3l3-4z", divider:"M2 12h6M16 12h6M12 8l4 4-4 4-4-4z",
   leaf:"M5 19C5 9 11 4 20 4c0 9-5 15-15 15zM5 19l9-9", heart:"M12 20C4 14 3 11 3 8.500a4.500 4.500 0 019-1 4.500 4.500 0 019 1c0 2.500-1 5.500-9 11.500z",
-  moment:"M12 3a6 6 0 016 6c0 4-3 7-6 7s-6-3-6-7a6 6 0 016-6zM12 16v2l-2 3", splat:"M12 5a3 3 0 015 3 3 3 0 011 6 3 3 0 01-5 3 3 3 0 01-6-2 3 3 0 01-1-6 3 3 0 016-4zM20 20v.01M4 20v.01", info:"M12 3a9 9 0 100 18 9 9 0 000-18zM12 11v5M12 8v.01", down:"M12 5v14M6 13l6 6 6-6", search:"M11 4a7 7 0 100 14 7 7 0 000-14zM16 16l5 5"
+  rotate:"M9 9h6v6H9zM4 12a8 8 0 0114-5M20 12a8 8 0 01-14 5M18 3v4h-4M6 21v-4h4", resize:"M4 4h16v16H4zM9 15l7-7M11 8h5v5", skew:"M7 6h14l-4 12H3z",
+  link:"M9 8H7a4 4 0 000 8h2M15 8h2a4 4 0 010 8h-2M8 12h8", unlink:"M9 8H7a4 4 0 000 8h2M15 8h2a4 4 0 010 8h-2", flip:"M4 9h11a5 5 0 010 10M7 5L3 9l4 4M20 15H9M17 11l4 4-4 4", prev:"M15 5l-7 7 7 7", next:"M9 5l7 7-7 7", moment:"M12 3a6 6 0 016 6c0 4-3 7-6 7s-6-3-6-7a6 6 0 016-6zM12 16v2l-2 3", splat:"M12 5a3 3 0 015 3 3 3 0 011 6 3 3 0 01-5 3 3 3 0 01-6-2 3 3 0 01-1-6 3 3 0 016-4zM20 20v.01M4 20v.01", info:"M12 3a9 9 0 100 18 9 9 0 000-18zM12 11v5M12 8v.01", down:"M12 5v14M6 13l6 6 6-6", search:"M11 4a7 7 0 100 14 7 7 0 000-14zM16 16l5 5"
 };
 const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${ICONS[name]}"/></svg>`;
 const iconButton = (name, label, onclick, props = {}) => {
@@ -313,12 +314,19 @@ function renderDock(){
   props = [];
   if (dock === "add") addPanel(box_);
   else if (L && !dock) layerTools(box_, L);
+  else if (L && curveOpen && curveProps(L)) curveView(box_, L, curveProps(L));
+  else if (L && dock === "Move & Transform") { curveOpen = false; transformView(box_, L); }
   else if (L) {
     const side = h("div", {className:"side"}), body = h("div", {className:"body", id:"dockBody"});
     box_.append(side, body);
     panels[dock](body, L);
     sideBar(side, body, L);
     body.scrollTop = scroll;
+  }
+  // Only one column of the dock is shown when the curve cannot be opened.
+  if (L && curveOpen && !box_.querySelector("#curve")) {
+    const list = curveProps(L);
+    if (list) { box_.replaceChildren(); curveView(box_, L, list); }
   }
   positions();
 }
@@ -364,7 +372,6 @@ function sideBar(side, body, L){
         else addKey(p, t, colorAt(L, L.start + t));
       }), {className:k ? "on" : "", disabled:!solid}),
       iconButton("curve", "Curve", () => { curveOpen = !curveOpen; renderDock(); }, {className:curveOpen ? "on" : "", disabled:!solid || p.k.length < 2}));
-    if (curveOpen && solid && p.k.length > 1) { const holder = h("div"); body.prepend(holder); curveEditor(holder, p, t); }
     return;
   }
   if (!props.length) return;
@@ -380,7 +387,6 @@ function sideBar(side, body, L){
     iconButton("curve", "Curve", () => { curveOpen = !curveOpen; renderDock(); }, {className:curveOpen ? "on" : "", disabled:p.k.length < 2}),
     iconButton("more", "Reset " + now.label, () => sheet(h("h3", {textContent:now.label}),
       button("Reset value and keyframes", () => { closeSheet(); act(() => { p.k = []; p.v = now.def; })(); }, {className:"big"}))));
-  if (curveOpen && p.k.length > 1) { const holder = h("div"); body.prepend(holder); curveEditor(holder, p, t); }
 }
 
 // Removes the first `cut` seconds of a layer and keeps its animation in step.
@@ -388,7 +394,7 @@ function trim(L, cut){
   const all = [...Object.keys(TRANSFORM).map(n => L[n]), L.colorKeys, ...L.fx.flatMap(f => Object.values(f.p))];
   for (const p of all) if (p.k.length) {
     const at = value(p, cut), before = p.k.filter(k => k.t <= cut).pop() || p.k[0];
-    p.k = [{t:0, v:at, h:before.h, b:[...before.b]}, ...p.k.filter(k => k.t > cut).map(k => ({...k, t:+(k.t - cut).toFixed(2)}))];
+    p.k = [{...before, t:0, v:at, b:[...before.b]}, ...p.k.filter(k => k.t > cut).map(k => ({...k, t:+(k.t - cut).toFixed(2)}))];
   }
   L.start = +(L.start + cut).toFixed(2);
 }
@@ -438,36 +444,238 @@ function animated(parent, L, label, p, min, max, def, id = label){
   if (p.k.length) tag.append(h("small", {textContent:" ◆"}));
   props.push({id, label, p, tag, def});
 }
-// Edits the speed curve between the keyframe before the playhead and the next one.
-function curveEditor(parent, p, t){
-  let i = p.k.findIndex(k => k.t > t + .06) - 1;
-  if (i < 0) i = i === -2 ? p.k.length - 2 : 0;
-  const k = p.k[i], NS = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(NS, "svg");
-  svg.id = "curve"; svg.setAttribute("viewBox", "0 -0.5 1 2");
-  const shapes = () => {
-    const [a, b, c, d] = k.b;
-    svg.innerHTML = `<g transform="translate(0,1) scale(1,-1)" fill="none" vector-effect="non-scaling-stroke">
-      <rect x="0" y="0" width="1" height="1" stroke="#444a66" stroke-width=".008"/>
-      <path d="M0 0L${a} ${b}M1 1L${c} ${d}" stroke="#888" stroke-width=".01"/>
-      <path d="M0 0C${a} ${b} ${c} ${d} 1 1" stroke="#31f5ad" stroke-width=".025"/>
-      <circle cx="${a}" cy="${b}" r=".06" fill="#ffd479"/><circle cx="${c}" cy="${d}" r=".06" fill="#3db6f2"/></g>`;
+const popup = (parent, items) => {
+  const old = parent.querySelector(".popup");
+  if (old) return old.remove();
+  const menu = h("div", {className:"popup"}, ...items.map(([label, fn, off]) => button(label, () => { menu.remove(); fn(); }, {disabled:!!off})));
+  parent.append(menu);
+};
+
+/* ---------- curve editor ---------- */
+// The properties whose curve is being edited, or null if there is nothing to edit yet.
+function curveProps(L){
+  let list = [];
+  if (dock === "Color & Fill") list = L.fill === "solid" ? [L.colorKeys] : [];
+  else if (dock === "Move & Transform") list = group(L);
+  else { const c = props.find(c => c.id === active); if (c) list = [c.p]; else if (dock === "Blending & Opacity") list = [L.opacity]; else if (dock === "Effects") list = L.fx[fxIndex] ? Object.entries(L.fx[fxIndex].p).filter(([n]) => active === n[0].toUpperCase() + n.slice(1)).map(([, p]) => p) : []; }
+  return list.some(p => p.k.length > 1) ? list : null;
+}
+const BEZIERS = [["Linear",[0,0,1,1]], ["Ease in",[.55,0,1,.45]], ["Ease out",[0,.55,.45,1]], ["Smooth",[.65,0,.35,1]], ["Overshoot",[.34,1.56,.64,1]]];
+const FAMILIES = [["bezier"], ["bounce","elastic","cyclic","random"], ["steps","jitter"]];
+const familyOf = k => FAMILIES.findIndex(f => f.includes(k.e || "bezier"));
+const sampleKey = (e, b) => e === "bezier" ? {b} : {e, p:EASE_DEFAULTS[e][0], q:EASE_DEFAULTS[e][1], b};
+function curveIcon(k){
+  const pts = Array.from({length:61}, (_, i) => `${3 + i / 60 * 18},${19 - clamp(ease(k, i / 60), -.2, 1.5) * 13}`).join(" ");
+  return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 6h18v13H3z" stroke-width=".8" stroke-dasharray="1.5 1.5" opacity=".5"/><polyline points="${pts}" stroke-width="1.6"/></svg>`;
+}
+function setEase(k, e, b){
+  delete k.e; delete k.p; delete k.q; delete k.r; k.h = false;
+  if (b) k.b = [...b];
+  if (e !== "bezier") Object.assign(k, {e, p:EASE_DEFAULTS[e][0], q:EASE_DEFAULTS[e][1]});
+}
+const easeOf = k => ({b:[...k.b], h:k.h, ...easeExtras(k)});
+function putEase(k, c){ setEase(k, c.e || "bezier", c.b); Object.assign(k, easeExtras(c), {h:c.h}); }
+// Where the draggable handles sit on the graph, for each kind of curve.
+function curveHandles(k){
+  if (k.h) return [];
+  if (!k.e) return [[k.b[0], k.b[1], 0, 0], [k.b[2], k.b[3], 1, 1]];
+  const at = {bounce:[k.p, 1 - k.q], elastic:[k.p, 1 + k.q], cyclic:[k.p, (1 + k.q) / 2], random:[k.p, k.q], steps:[k.p, 0], jitter:[k.p, k.q]}[k.e];
+  return [k.r ? [1 - at[0], 1 - at[1]] : at];
+}
+function dragHandle(k, i, x, y){
+  const to2 = v => +v.toFixed(2);
+  if (!k.e) { k.b[i * 2] = to2(clamp(x, 0, 1)); k.b[i * 2 + 1] = to2(clamp(y, -.5, 1.5)); return; }
+  if (k.r) { x = 1 - x; y = 1 - y; }
+  k.p = to2(clamp(x, .02, k.e === "bounce" ? .6 : 1));
+  const q = {bounce:1 - y, elastic:y - 1, cyclic:y * 2 - 1, random:y, steps:0, jitter:y}[k.e];
+  k.q = to2(clamp(q, 0, 1));
+}
+function curveView(box_, L, list){
+  const p = list.find(q => q.k.length > 1), t = local(L);
+  let i = 0;
+  while (i < p.k.length - 2 && p.k[i + 1].t <= t + .001) i++;
+  const k = p.k[i], end = p.k[i + 1];
+  // Properties that move together share the curve.
+  const same = () => list.map(q => keyAt(q, k.t)).filter(Boolean);
+  const edit = fn => act(() => same().forEach(fn))();
+  const go = n => { const a = p.k[n], b = p.k[n + 1]; T = +(L.start + (a.t + b.t) / 2).toFixed(2); renderDock(); draw(); };
+  const left = h("div", {className:"side"},
+    iconButton("back", "Close curve", () => { curveOpen = false; renderDock(); }),
+    iconButton("flip", "Flip curve", () => edit(x => { if (x.e) { if (x.r) delete x.r; else x.r = true; } else { const [a, b, c, d] = x.b; x.b = [1 - c, 1 - d, 1 - a, 1 - b].map(v => +v.toFixed(2)); } }), {disabled:k.e === "steps" || k.e === "jitter" || k.h}),
+    iconButton("more", "Curve menu", () => popup(box_, [
+      ["Copy Curve", () => { curveClip = easeOf(k); status("Curve copied."); renderDock(); }],
+      ["Paste Curve", () => edit(x => putEase(x, curveClip)), !curveClip],
+      ["Paste Curve to All Keyframes", () => act(() => list.forEach(q => q.k.forEach(x => putEase(x, curveClip))))(), !curveClip],
+      [k.h ? "Stop holding" : "Hold until next keyframe", () => edit(x => x.h = !k.h)]])));
+  const canvas = h("canvas", {id:"curve"});
+  const name = k.h ? "HOLD" : EASES[k.e || "bezier"].toUpperCase();
+  const nav = h("div", {className:"curveNav"},
+    iconButton("prev", "Previous keyframes", () => go(i - 1), {disabled:i === 0}), h("span", {textContent:name}),
+    iconButton("next", "Next keyframes", () => go(i + 1), {disabled:i >= p.k.length - 2}));
+  const graph = h("div", {className:"graph"}, canvas, nav);
+  const fam = familyOf(k);
+  const pick = (label, sample, on, fn) => {
+    const b = h("button", {type:"button", title:label, className:on ? "on" : "", onclick:fn});
+    b.setAttribute("aria-label", label); b.innerHTML = curveIcon(sample); return b;
+  };
+  const choices = fam === 0
+    ? BEZIERS.map(([label, b]) => pick(label, {b}, !k.h && k.b.join() === b.join(), () => edit(x => setEase(x, "bezier", b))))
+    : FAMILIES[fam].map(e => pick(EASES[e], sampleKey(e, k.b), !k.h && k.e === e, () => edit(x => setEase(x, e))));
+  const families = [["Bezier curves", sampleKey("bezier", BEZIERS[3][1]), "bezier", BEZIERS[3][1]], ["Bounce and waves", sampleKey("bounce", k.b), "bounce"], ["Step curves", sampleKey("steps", k.b), "steps"]]
+    .map(([label, sample, e, b], n) => pick(label, sample, n === fam, () => { if (n !== fam) edit(x => setEase(x, e, b)); }));
+  box_.append(left, graph, h("div", {className:"curveList"}, ...choices), h("div", {className:"curveList families"}, ...families));
+
+  let lo = -.2, hi = 1.2;
+  for (let n = 0; n <= 100; n++) { const v = ease(k, n / 100); lo = Math.min(lo, v - .1); hi = Math.max(hi, v + .1); }
+  for (const [, y] of curveHandles(k)) { lo = Math.min(lo, y - .1); hi = Math.max(hi, y + .1); }
+  const pad = 14;
+  const size = () => [canvas.clientWidth, canvas.clientHeight];
+  const sx = x => pad + x * (size()[0] - pad * 2), sy = y => size()[1] - (y - lo) / (hi - lo) * size()[1];
+  const paintCurve = () => {
+    const [W, H] = size(), d = window.devicePixelRatio || 1;
+    if (!W || !H) return;
+    canvas.width = W * d; canvas.height = H * d;
+    const g = canvas.getContext("2d"); g.scale(d, d);
+    g.strokeStyle = "#ffffff12"; g.lineWidth = 1;
+    for (let n = 0; n <= 20; n++) { g.beginPath(); g.moveTo(sx(n / 20), 0); g.lineTo(sx(n / 20), H); g.moveTo(sx(0), H * n / 20); g.lineTo(sx(1), H * n / 20); g.stroke(); }
+    g.strokeStyle = "#ffffff88"; g.setLineDash([4, 3]); g.beginPath();
+    for (const y of [0, 1]) { g.moveTo(sx(0), sy(y)); g.lineTo(sx(1), sy(y)); }
+    const now = clamp((local(L) - k.t) / (end.t - k.t || 1), 0, 1);
+    g.moveTo(sx(now), sy(0)); g.lineTo(sx(now), sy(1)); g.stroke(); g.setLineDash([]);
+    g.strokeStyle = "#31f5ad"; g.lineWidth = 3; g.lineJoin = g.lineCap = "round"; g.beginPath();
+    for (let n = 0; n <= 400; n++) g.lineTo(sx(n / 400), sy(k.h ? (n === 400 ? 1 : 0) : ease(k, n / 400)));
+    g.stroke();
+    const dot = (x, y, r, c) => { g.fillStyle = c; g.beginPath(); g.arc(sx(x), sy(y), r, 0, Math.PI * 2); g.fill(); };
+    dot(0, 0, 5, "#31f5ad"); dot(1, 1, 5, "#31f5ad");
+    curveHandles(k).forEach(([x, y, ax, ay]) => {
+      if (ax !== undefined) { g.strokeStyle = "#fff"; g.lineWidth = 3; g.beginPath(); g.moveTo(sx(ax), sy(ay)); g.lineTo(sx(x), sy(y)); g.stroke(); }
+      dot(x, y, 11, ax === undefined ? "#f7dd5f" : "#fff");
+    });
   };
   let handle = -1;
-  const move = e => {
-    const r = svg.getBoundingClientRect(), x = clamp((e.clientX - r.left) / r.width, 0, 1), y = clamp(1.5 - (e.clientY - r.top) / r.height * 2, -.5, 1.5);
-    k.b[handle] = +x.toFixed(2); k.b[handle + 1] = +y.toFixed(2); k.h = false; shapes(); draw();
+  const at = e => { const r = canvas.getBoundingClientRect(); return [(e.clientX - r.left - pad) / (r.width - pad * 2), lo + (r.bottom - e.clientY) / r.height * (hi - lo)]; };
+  canvas.onpointerdown = e => {
+    const [x, y] = at(e), near = curveHandles(k).map(q => Math.hypot(q[0] - x, q[1] - y));
+    if (!near.length) return;
+    pause(); handle = near.indexOf(Math.min(...near)); canvas.setPointerCapture(e.pointerId);
   };
-  svg.onpointerdown = e => {
-    const r = svg.getBoundingClientRect(), x = (e.clientX - r.left) / r.width, y = 1.5 - (e.clientY - r.top) / r.height * 2;
-    handle = Math.hypot(x - k.b[0], y - k.b[1]) < Math.hypot(x - k.b[2], y - k.b[3]) ? 0 : 2;
-    svg.setPointerCapture(e.pointerId); move(e); svg.onpointermove = move;
+  canvas.onpointermove = e => {
+    if (handle < 0) return;
+    dragHandle(k, handle, ...at(e));
+    for (const x of same()) if (x !== k) putEase(x, easeOf(k));
+    paintCurve(); draw();
   };
-  svg.onpointerup = svg.onpointercancel = () => { svg.onpointermove = null; commit(); };
-  shapes();
-  const chips = h("div", {className:"chips"}, ...Object.entries(CURVES).map(([name, b]) => button(name, act(() => { k.b = [...b]; k.h = false; }))),
-    button("Hold", act(() => k.h = true), {className:k.h ? "on" : ""}));
-  parent.append(h("small", {textContent:`Curve from ${k.t}s to ${p.k[i+1].t}s`}), svg, chips);
+  canvas.onpointerup = canvas.onpointercancel = () => { if (handle < 0) return; handle = -1; commit(); renderDock(); };
+  paintCurve();
+}
+
+/* ---------- move & transform ---------- */
+const GROUPS = {Position:["x","y"], Rotation:["rot"], Scale:["sx","sy"], Skew:["skx","sky"]};
+const MODES = [["Position","move"], ["Rotation","rotate"], ["Scale","resize"], ["Skew","skew"]];
+// Scale also carries the overall zoom that presets and pinching animate.
+const group = L => [...GROUPS[moveTab].map(n => L[n]), ...(moveTab === "Scale" && L.scale.k.length ? [L.scale] : [])];
+const moved_ = () => { commit(); timeline(); renderDock(); };
+const sizeOf = (L, n) => box(L)[n === "sx" ? 0 : 1] * value(L.scale, local(L)) * value(L[n], local(L));
+function setSize(L, n, v){
+  const base = box(L)[n === "sx" ? 0 : 1] * value(L.scale, local(L));
+  if (base < .001) return status("The layer has zero size at this moment.");
+  const old = value(L[n], local(L)), next = Math.max(0, v) / base, other = n === "sx" ? "sy" : "sx";
+  const otherNow = value(L[other], local(L));
+  setTransform(L, n, next);
+  if (linkSize) setTransform(L, other, old ? otherNow * next / old : next);
+}
+function valueBox(label, val, unit, on, set, focus){
+  const input = h("input", {type:"text", inputMode:"decimal", className:on ? "on" : "", value:val.toFixed(1) + unit});
+  input.setAttribute("aria-label", label);
+  input.onfocus = () => { focus?.(); input.value = input.value.replace(/[^0-9.-]/g, ""); input.select(); };
+  input.onchange = () => { const v = parseFloat(input.value); if (Number.isFinite(v)) { pause(); set(v); draw(); } moved_(); };
+  return {input, el:h("label", {}, input, h("small", {textContent:label})), show:v => input.value = v.toFixed(1) + unit};
+}
+// A wide ruler: dragging left raises the value, as the other rulers do.
+function bigRuler(label, get, set, cls = ""){
+  const strip = h("div", {className:"strip big_ " + cls});
+  strip.setAttribute("role", "slider"); strip.setAttribute("aria-label", label);
+  let from = null, offset = 0;
+  strip.onpointerdown = e => { pause(); strip.setPointerCapture(e.pointerId); from = {x:e.clientX, v:get(), moved:false}; };
+  strip.onpointermove = e => {
+    if (!from || (!from.moved && Math.abs(e.clientX - from.x) < 3)) return;
+    from.moved = true; set(from.v.value - (e.clientX - from.x) * from.v.step); draw();
+    strip.style.backgroundPositionX = `calc(50% + ${offset + e.clientX - from.x}px)`;
+  };
+  strip.onpointerup = strip.onpointercancel = e => { const m = from?.moved; if (m) offset += e.clientX - from.x; from = null; if (m) moved_(); };
+  return strip;
+}
+function transformView(box_, L){
+  const t = local(L), list = group(L), on = list.some(p => keyAt(p, t));
+  const own = GROUPS[moveTab];
+  const keyframe = () => {
+    if (on) group(L).forEach(p => { const k = keyAt(p, t); if (k) { p.v = k.v; p.k.splice(p.k.indexOf(k), 1); } });
+    else own.forEach(n => addKey(L[n], t, value(L[n], t)));
+  };
+  const reset = names => act(() => names.forEach(n => { L[n].k = []; L[n].v = TRANSFORM[n][3]; }));
+  const left = h("div", {className:"side"},
+    iconButton("back", "Close panel", () => open_("")),
+    iconButton("key", "Keyframe", act(keyframe), {className:on ? "on" : ""}),
+    iconButton("curve", "Curve", () => { curveOpen = true; renderDock(); }, {disabled:!list.some(p => p.k.length > 1)}),
+    iconButton("more", "Transform menu", () => popup(box_, [
+      ["Reset " + moveTab, reset(moveTab === "Scale" ? ["sx","sy","scale"] : own)],
+      ["Reset Transform", reset(["x","y","rot","scale","sx","sy","skx","sky"])]])));
+  const middle = h("div", {className:"transform", id:"dockBody"});
+  const right = h("div", {className:"side"}, ...MODES.map(([mode, name]) =>
+    iconButton(name, mode, () => { moveTab = mode; renderDock(); }, {className:moveTab === mode ? "on" : ""})));
+  box_.append(left, middle, right);
+
+  if (moveTab === "Position") {
+    const get = n => value(L[n], local(L)), boxes = {};
+    for (const [n, label] of [["x","X"], ["y","Y"]]) boxes[n] = valueBox(label, get(n), "", true, v => setTransform(L, n, v));
+    const pad = h("div", {className:"pad", textContent:"Drag here to move"});
+    let from = null;
+    pad.onpointerdown = e => { pause(); pad.setPointerCapture(e.pointerId); from = {x:e.clientX, y:e.clientY, px:get("x"), py:get("y"), moved:false}; };
+    pad.onpointermove = e => {
+      if (!from) return;
+      from.moved = true; setTransform(L, "x", from.px + (e.clientX - from.x) * 2); setTransform(L, "y", from.py + (e.clientY - from.y) * 2);
+      boxes.x.show(get("x")); boxes.y.show(get("y")); draw();
+    };
+    pad.onpointerup = pad.onpointercancel = () => { const m = from?.moved; from = null; if (m) moved_(); };
+    middle.append(h("div", {className:"values"}, boxes.x.el, boxes.y.el), pad,
+      button("Center", act(() => { setTransform(L, "x", 0); setTransform(L, "y", 0); }), {className:"center"}));
+  }
+  if (moveTab === "Rotation") {
+    const reading = valueBox("Rotation", value(L.rot, t), "°", true, v => setTransform(L, "rot", v));
+    const knob = h("i"), dial = h("div", {className:"dial"}, reading.input, knob);
+    dial.setAttribute("role", "slider"); dial.setAttribute("aria-label", "Rotation dial");
+    const place = v => { knob.style.transform = `rotate(${v}deg) translateX(var(--r))`; reading.show(v); };
+    let from = null;
+    const angle = e => { const r = dial.getBoundingClientRect(); return Math.atan2(e.clientY - r.top - r.height / 2, e.clientX - r.left - r.width / 2) * 180 / Math.PI; };
+    dial.onpointerdown = e => { if (e.target === reading.input) return; pause(); dial.setPointerCapture(e.pointerId); from = {a:angle(e), v:value(L.rot, local(L)), moved:false}; };
+    dial.onpointermove = e => {
+      if (!from) return;
+      const a = angle(e), d = ((a - from.a) % 360 + 540) % 360 - 180;
+      if (!d) return;
+      from.a = a; from.v = clamp(from.v + d, -720, 720); from.moved = true;
+      setTransform(L, "rot", Math.round(from.v)); place(Math.round(from.v)); draw();
+    };
+    dial.onpointerup = dial.onpointercancel = () => { const m = from?.moved; from = null; if (m) moved_(); };
+    place(value(L.rot, t));
+    middle.append(dial);
+  }
+  if (moveTab === "Scale") {
+    const boxes = {};
+    const showAll = () => { boxes.sx.show(sizeOf(L, "sx")); boxes.sy.show(sizeOf(L, "sy")); };
+    for (const [n, label] of [["sx","Width"], ["sy","Height"]]) boxes[n] = valueBox(label, sizeOf(L, n), "", linkSize || sizeAxis === n, v => setSize(L, n, v),
+      () => { sizeAxis = n; if (!linkSize) for (const m in boxes) boxes[m].input.classList.toggle("on", m === n); });
+    const link = iconButton(linkSize ? "link" : "unlink", "Keep proportions", () => { linkSize = !linkSize; renderDock(); }, {className:"linkButton" + (linkSize ? " on" : "")});
+    middle.append(h("div", {className:"values"}, boxes.sx.el, link, boxes.sy.el),
+      bigRuler("Size", () => ({value:sizeOf(L, sizeAxis), step:1}), v => { setSize(L, sizeAxis, v); showAll(); }, "tall"));
+  }
+  if (moveTab === "Skew") {
+    const boxes = {}, rulers = [];
+    for (const [n, label] of [["skx","X SKEW"], ["sky","Y SKEW"]]) {
+      boxes[n] = valueBox(label, value(L[n], t), "°", n === "skx", v => setTransform(L, n, v));
+      rulers.push(bigRuler(label, () => ({value:value(L[n], local(L)), step:.4}), v => { setTransform(L, n, v); boxes[n].show(value(L[n], local(L))); }, n === "sky" ? "white" : ""));
+    }
+    middle.append(h("div", {className:"values"}, boxes.skx.el, boxes.sky.el), ...rulers);
+  }
 }
 const chips = (parent, list) => parent.append(h("div", {className:"chips"}, ...list));
 
@@ -549,18 +757,30 @@ $("fillInput").onchange = async e => {
 /* ---------- gradient handles on the preview ---------- */
 const gradientShown = () => { const L = layer(); return L && dock === "Color & Fill" && L.fill === "gradient" && (L.type !== "image" || L.tinted) ? L : null; };
 function handlePoints(L){
-  const m = pose(L, T), [w, hh] = box(L), a = m.r * Math.PI / 180;
-  return [["gx1","gy1"], ["gx2","gy2"]].map(([kx, ky]) => {
-    const x = L[kx] * w * m.s * m.sx, y = L[ky] * hh * m.s * m.sy;
-    return [m.x + x * Math.cos(a) - y * Math.sin(a), m.y + x * Math.sin(a) + y * Math.cos(a)];
-  });
+  const M = layerMatrix(pose(L, T)), [w, hh] = box(L);
+  return [["gx1","gy1"], ["gx2","gy2"]].map(([kx, ky]) => onPicture(M, L[kx] * w, L[ky] * hh));
 }
 function moveHandle(L, n, [px, py]){
-  const m = pose(L, T), [w, hh] = box(L), a = -m.r * Math.PI / 180, dx = px - m.x, dy = py - m.y;
-  L["gx" + n] = +clamp((dx * Math.cos(a) - dy * Math.sin(a)) / (w * m.s * m.sx || 1), -1.5, 1.5).toFixed(3);
-  L["gy" + n] = +clamp((dx * Math.sin(a) + dy * Math.cos(a)) / (hh * m.s * m.sy || 1), -1.5, 1.5).toFixed(3);
+  const M = layerMatrix(pose(L, T)).inverse(), [w, hh] = box(L), [x, y] = onPicture(M, px, py);
+  if (!Number.isFinite(x + y)) return;
+  L["gx" + n] = +clamp(x / (w || 1), -1.5, 1.5).toFixed(3);
+  L["gy" + n] = +clamp(y / (hh || 1), -1.5, 1.5).toFixed(3);
+}
+// The route a layer with position keyframes takes.
+function drawPath(){
+  const L = layer(); if (!L || dock !== "Move & Transform") return;
+  const times = [...L.x.k, ...L.y.k].map(k => k.t);
+  if (times.length < 2) return;
+  const g = card.getContext("2d"), k = P.res / 720, a = Math.min(...times), b = Math.max(...times);
+  g.save(); g.setTransform(k, 0, 0, k, card.width / 2, card.height / 2);
+  g.strokeStyle = "#111"; g.lineWidth = 3; g.beginPath();
+  for (let n = 0; n <= 120; n++) { const t = a + (b - a) * n / 120; g.lineTo(value(L.x, t), value(L.y, t)); }
+  g.stroke(); g.fillStyle = "#111";
+  for (const t of times) { g.beginPath(); g.arc(value(L.x, t), value(L.y, t), 5, 0, Math.PI * 2); g.fill(); }
+  g.restore();
 }
 function drawHandles(){
+  drawPath();
   const L = gradientShown(); if (!L) return;
   const g = card.getContext("2d"), k = P.res / 720, [a, b] = handlePoints(L);
   g.save(); g.setTransform(k, 0, 0, k, card.width / 2, card.height / 2);
@@ -629,22 +849,6 @@ const panels = {
   "Blending & Opacity"(el, L){
     animated(el, L, "Opacity", L.opacity, 0, 1, 1);
     choose(el, "Blend", BLENDS, L.blend, v => act(() => L.blend = v)());
-  },
-  "Move & Transform"(el, L){
-    chips(el, ["Position","Scale","Rotation"].map(n => button(n, () => { moveTab = n; active = ""; curveOpen = false; renderDock(); }, {className:moveTab === n ? "on" : ""})));
-    const add = n => animated(el, L, TRANSFORM[n][0].replace("Position ", ""), L[n], TRANSFORM[n][1], TRANSFORM[n][2], TRANSFORM[n][3]);
-    if (moveTab === "Scale") add("scale");
-    else if (moveTab === "Rotation") add("rot");
-    else {
-      add("x"); add("y");
-      const pad = h("div", {className:"pad", textContent:"Drag here to move"});
-      let from = null;
-      pad.onpointerdown = e => { pause(); pad.setPointerCapture(e.pointerId); from = {x:e.clientX, y:e.clientY, px:value(L.x, local(L)), py:value(L.y, local(L))}; };
-      pad.onpointermove = e => { if (!from) return; setTransform(L, "x", from.px + (e.clientX - from.x) * 2); setTransform(L, "y", from.py + (e.clientY - from.y) * 2); draw(); };
-      pad.onpointerup = pad.onpointercancel = () => { from = null; commit(); timeline(); renderDock(); };
-      el.append(pad);
-      chips(el, [button("Center", act(() => { setTransform(L, "x", 0); setTransform(L, "y", 0); }))]);
-    }
   },
   "Presets"(el, L){
     el.append(h("p", {textContent:"A preset adds keyframes that you can edit afterwards."}));
@@ -776,10 +980,10 @@ function point(e){
 function hit([px, py]){
   return [...P.layers].reverse().find(L => {
     if (L.hidden || T < L.start || T > L.end) return false;
-    const m = pose(L, T), a = -m.r * Math.PI / 180, [w, hh] = box(L), dx = px - m.x, dy = py - m.y;
-    const x = dx * Math.cos(a) - dy * Math.sin(a), y = dx * Math.sin(a) + dy * Math.cos(a);
-    if (Math.abs(x) > w * m.s / 2 || Math.abs(y) > hh * m.s / 2) return false;
-    return (L.fill !== "none" && !ELEMENTS[L.shape]?.hollow) || L.type !== "shape" || Math.abs(x) > w * m.s / 2 - 30 || Math.abs(y) > hh * m.s / 2 - 30;
+    const m = pose(L, T), [w, hh] = box(L), [x, y] = onPicture(layerMatrix(m).inverse(), px, py);
+    if (!(Math.abs(x) <= w / 2 && Math.abs(y) <= hh / 2)) return false;
+    const edgeX = 30 / Math.abs(m.s * m.sx || 1), edgeY = 30 / Math.abs(m.s * m.sy || 1);
+    return (L.fill !== "none" && !ELEMENTS[L.shape]?.hollow) || L.type !== "shape" || Math.abs(x) > w / 2 - edgeX || Math.abs(y) > hh / 2 - edgeY;
   });
 }
 function beginGesture(){
@@ -787,9 +991,13 @@ function beginGesture(){
   const [a, b] = [...pointers.values()], t = local(L);
   gesture = {L, a, b, x:value(L.x, t), y:value(L.y, t), s:value(L.scale, t), r:value(L.rot, t), moved:false};
 }
+// Properties of one pair are keyframed together.
 function setTransform(L, n, v){
   const [, min, max] = TRANSFORM[n]; v = clamp(v, min, max);
-  L[n].k.length ? addKey(L[n], local(L), v) : L[n].v = v;
+  if (!L[n].k.length) return void (L[n].v = v);
+  const t = local(L);
+  for (const other of Object.values(GROUPS).find(g => g.includes(n)) || []) if (other !== n && !L[other].k.length) addKey(L[other], t, L[other].v);
+  addKey(L[n], t, v);
 }
 card.onpointerdown = e => {
   pause(); card.setPointerCapture(e.pointerId);

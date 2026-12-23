@@ -75,7 +75,6 @@ button:disabled{opacity:.3}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
 .chips button{background:#2b3045;border-radius:6px;padding:8px 10px}
 .chips button.on{background:#31f5ad;color:#08131d}
-#curve{width:160px;height:160px;display:block;margin:6px auto;background:#1b1e2d;touch-action:none;overflow:visible}
 /* bottom sheet */
 #shade{position:fixed;inset:0;background:#000a;display:flex;align-items:flex-end;justify-content:center;z-index:20}
 #sheet{width:100%;max-width:640px;max-height:92%;overflow-y:auto;background:#eef0f4;color:#1e2138;border-radius:24px 24px 0 0;padding:18px}
@@ -167,6 +166,34 @@ svg{width:22px;height:22px;vertical-align:middle}
 .gradbar{flex:1;height:22px}
 .bigSwatch{height:52px;border-radius:10px;border:1px solid #0002;margin-bottom:8px}
 #sheet .f>input[type=range]{background:none;border:0}
+/* move & transform */
+#dock.panel{position:relative}
+#dock.panel>.side+.transform+.side{border-right:0;border-left:1px solid #111420}
+.transform{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:8px;padding:6px;overflow:hidden}
+.values{display:flex;justify-content:center;gap:8px;align-items:flex-start;flex:none}
+.values label{display:flex;flex-direction:column;align-items:center}
+.values small{font-size:10px;color:#9a9fb8}
+.values input,.dial input{width:92px;border:0;border-radius:6px;background:#343a55;color:#fff;font:inherit;font-size:17px;text-align:center;padding:6px 2px}
+.values input.on,.dial input{color:#31f5ad}
+.linkButton{width:36px;height:32px;border-radius:6px;background:#343a55}.linkButton.on{background:#62687f}
+.strip.big_{flex:1 1 0;width:100%;min-height:36px;border-radius:0;background-size:80px 90%}
+.strip.big_.white::after{background:#fff}
+.transform .pad{flex:1 1 0;width:100%;height:auto;min-height:40px;margin:0}
+.center{background:#343a55;border-radius:6px;padding:5px 14px}
+.dial{--r:76px;position:relative;width:160px;height:160px;border-radius:50%;border:4px solid #1b1e2d;touch-action:none;display:flex;align-items:center;justify-content:center;flex:none}
+.dial i{position:absolute;left:calc(50% - 15px);top:calc(50% - 15px);width:30px;height:30px;border-radius:50%;background:#fff}
+@media (max-height:760px){.dial{--r:64px;width:136px;height:136px}}
+.popup{position:absolute;left:0;bottom:44px;min-width:250px;max-height:100%;overflow-y:auto;background:#343a55;border-radius:10px;z-index:9;box-shadow:0 4px 18px #000a}
+.popup button{display:block;width:100%;text-align:left;padding:13px 16px;border-bottom:1px solid #22263844}
+/* curve editor */
+.graph{flex:1;min-width:0;display:flex;flex-direction:column;background:#474d70}
+#curve{flex:1;width:100%;min-height:0;display:block;touch-action:none}
+.curveNav{display:flex;align-items:center;justify-content:space-between;flex:none;font-size:11px;color:#b9bdd0;text-align:center;padding:2px 4px}
+.curveNav button{width:36px;height:30px;background:#343a55;border-radius:6px}
+.curveList{width:48px;flex:none;display:flex;flex-direction:column;justify-content:space-around;align-items:center;background:#343a55;overflow-y:auto}
+.curveList button{width:40px;height:40px;border-radius:8px;flex:none}.curveList button.on{background:#12141d;color:#31f5ad}
+.curveList svg{width:34px;height:34px}
+.curveList.families{background:#222638}
 </style>
 </head>
 <body>

@@ -115,7 +115,7 @@ function tintImage(im, L, T, assets){
 // Position, size and visibility of a layer at a moment, after movement effects.
 function pose(L, T){
   const t = T - L.start;
-  const m = {x:value(L.x, t), y:value(L.y, t), s:value(L.scale, t), r:value(L.rot, t), o:value(L.opacity, t), sx:1, sy:1,
+  const m = {x:value(L.x, t), y:value(L.y, t), s:value(L.scale, t), r:value(L.rot, t), o:value(L.opacity, t), sx:value(L.sx, t), sy:value(L.sy, t), kx:value(L.skx, t), ky:value(L.sky, t),
     filters:[], glow:0, copies:1, dx:0, dy:0, from:0, to:1, chroma:null};
   for (const f of L.fx) {
     const v = n => value(f.p[n], t), wave = n => Math.sin(t * v(n) * Math.PI * 2);
@@ -142,6 +142,11 @@ function pose(L, T){
   }
   return m;
 }
+
+const skew = m => [1, Math.tan(m.ky * Math.PI / 180), Math.tan(m.kx * Math.PI / 180), 1, 0, 0];
+// From a layer's own coordinates to the picture's.
+const layerMatrix = m => new DOMMatrix().translate(m.x, m.y).rotate(m.r).scale(m.s * m.sx, m.s * m.sy).multiply(new DOMMatrix(skew(m)));
+const onPicture = (M, x, y) => [M.a * x + M.c * y + M.e, M.b * x + M.d * y + M.f];
 
 // Whole lines are drawn so the browser shapes and orders every script correctly.
 // Text Progress reveals them with a moving window, from the side where reading starts.
@@ -178,7 +183,7 @@ function drawLayer(g, L, T, assets, k){
   const m = pose(L, T);
   for (let c = 0; c < m.copies; c++) {
     g.save();
-    g.translate(m.x + m.dx * c, m.y + m.dy * c); g.rotate(m.r * Math.PI / 180); g.scale(m.s * m.sx, m.s * m.sy);
+    g.translate(m.x + m.dx * c, m.y + m.dy * c); g.rotate(m.r * Math.PI / 180); g.scale(m.s * m.sx, m.s * m.sy); g.transform(...skew(m));
     g.globalAlpha = clamp(m.o, 0, 1);
     g.globalCompositeOperation = L.blend;
     // blur and shadow are in canvas pixels, so they are scaled with the output size
@@ -229,9 +234,9 @@ function render(canvas, p, assets, T, selected){
   }
   for (const L of p.layers) drawLayer(g, L, T, assets, k);
   if (selected && T >= selected.start && T <= selected.end) {
-    const m = pose(selected, T), [w, h] = box(selected);
-    g.save(); g.translate(m.x, m.y); g.rotate(m.r * Math.PI / 180);
-    g.strokeStyle = "#31f5ad"; g.lineWidth = 3; g.setLineDash([12, 8]);
-    g.strokeRect(-w * m.s / 2, -h * m.s / 2, w * m.s, h * m.s); g.restore();
+    const M = layerMatrix(pose(selected, T)), [w, h] = box(selected);
+    g.save(); g.strokeStyle = "#31f5ad"; g.lineWidth = 3; g.setLineDash([12, 8]);
+    g.beginPath(); [[-1,-1],[1,-1],[1,1],[-1,1]].forEach(([x, y], i) => g[i ? "lineTo" : "moveTo"](...onPicture(M, x * w / 2, y * h / 2)));
+    g.closePath(); g.stroke(); g.restore();
   }
 }

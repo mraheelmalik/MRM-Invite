@@ -8,7 +8,8 @@ const BLENDS = ["source-over","lighter","screen","multiply","overlay","darken","
 const SHAPES = ["circle","square","rounded","triangle","diamond","pentagon","hexagon","star","flower","heart","arrow","plus","ring","arc","pie","line","parallelogram","trapezoid"];
 const FILLS = ["solid","gradient","none"];
 const PARTICLES = ["none","petals","confetti","snow"];
-const TRANSFORM = {x:["Position X",-2000,2000,0], y:["Position Y",-2000,2000,0], scale:["Scale",0,6,1], rot:["Rotation",-720,720,0], opacity:["Opacity",0,1,1]};
+const TRANSFORM = {x:["Position X",-2000,2000,0], y:["Position Y",-2000,2000,0], scale:["Scale",0,6,1], rot:["Rotation",-720,720,0], opacity:["Opacity",0,1,1],
+  sx:["Width",0,50,1], sy:["Height",0,50,1], skx:["X Skew",-80,80,0], sky:["Y Skew",-80,80,0]};
 const EFFECTS = {
   blur:{cat:"Blur",name:"Gaussian Blur",p:{radius:[0,40,8]}},
   glow:{cat:"Light",name:"Glow",p:{size:[0,60,20]}},
@@ -43,6 +44,50 @@ function bezier(b, u){
   for (let i = 0; i < 24; i++) { s = (lo + hi) / 2; if (at(x1, x2, s) < u) lo = s; else hi = s; }
   return at(y1, y2, s);
 }
+// Easing other than bezier: p and q (0…1) are what the handle on the graph sets.
+const EASES = {bezier:"Cubic bezier easing", bounce:"Bounce", elastic:"Elastic", cyclic:"Cyclic", random:"Random", steps:"Steps", jitter:"Random steps"};
+const EASE_DEFAULTS = {bounce:[.25,.75], elastic:[.18,.55], cyclic:[.2,1], random:[.3,.5], steps:[.25,0], jitter:[.2,.5]};
+const noise = i => { const s = Math.sin(i * 127.1 + 11.7) * 43758.5453; return (s - Math.floor(s)) * 2 - 1; };
+function shape_(e, p, q, u){
+  if (u <= 0) return 0;
+  if (u >= 1) return 1;
+  if (e === "bounce") {
+    const d = clamp(p, .05, .6), t0 = d / 2;
+    if (u < t0) return (u / t0) ** 2;
+    const r = clamp(1 - d / (1 - t0), .2, .92);
+    let from = t0, span = d, depth = clamp(q, 0, 1);
+    for (let i = 0; i < 16; i++) {
+      if (u < from + span) { const x = (u - from) / span; return 1 - depth * 4 * x * (1 - x); }
+      from += span; span *= r; depth *= r;
+    }
+    return 1;
+  }
+  if (e === "elastic") {
+    const half = clamp(p, .04, .5), c = -Math.log(clamp(q, .02, .95)) / half;
+    return 1 - Math.exp(-c * u) * Math.cos(Math.PI * u / half) * (1 - u ** 6);
+  }
+  if (e === "cyclic") {
+    const n = Math.max(0, Math.round((1 / clamp(p, .04, 1) - 1) / 2));
+    return .5 - clamp(q, 0, 1) * Math.cos(Math.PI * (2 * n + 1) * u) / 2 + (1 - clamp(q, 0, 1)) * (u - .5);
+  }
+  const n = clamp(Math.round(1 / clamp(p, .02, 1)), 1, 50);
+  if (e === "random") {
+    const x = u * n * 2, i = Math.floor(x), f = x - i;
+    return u + clamp(q, 0, 1) * (noise(i) * (1 - f) + noise(i + 1) * f) * Math.sin(Math.PI * u) * .6;
+  }
+  const i = Math.floor(u * n + 1e-9);
+  if (e === "jitter") return i / n + (i ? clamp(q, 0, 1) * noise(i) * .5 : 0);
+  return i / n;
+}
+// How far along (0…1) the change from keyframe k to the next one is at time fraction u.
+function ease(k, u){
+  if (!k.e) return bezier(k.b, u);
+  return k.r ? 1 - shape_(k.e, k.p, k.q, 1 - u) : shape_(k.e, k.p, k.q, u);
+}
+const easeExtras = k => ({
+  ...(Object.hasOwn(EASE_DEFAULTS, k?.e) ? {e:k.e, p:clamp(Number.isFinite(+k.p) ? +k.p : EASE_DEFAULTS[k.e][0], 0, 1), q:clamp(Number.isFinite(+k.q) ? +k.q : EASE_DEFAULTS[k.e][1], 0, 1)} : {}),
+  ...(Object.hasOwn(EASE_DEFAULTS, k?.e) && (k.r === true || k.r === "true") ? {r:true} : {})});
+
 const mixHex = (a, b, u) => "#" + [1, 3, 5].map(i => {
   const x = parseInt(a.slice(i, i + 2), 16), y = parseInt(b.slice(i, i + 2), 16);
   return Math.round(clamp(x + (y - x) * u, 0, 255)).toString(16).padStart(2, "0");
@@ -53,7 +98,7 @@ function value(p, t){
   if (t <= k[0].t) return k[0].v;
   for (let i = 1; i < k.length; i++) if (t <= k[i].t) {
     const a = k[i-1], b = k[i], u = (t - a.t) / (b.t - a.t || 1);
-    return u >= 1 ? b.v : a.h ? a.v : typeof a.v === "string" ? mixHex(a.v, b.v, bezier(a.b, u)) : a.v + (b.v - a.v) * bezier(a.b, u);
+    return u >= 1 ? b.v : a.h ? a.v : typeof a.v === "string" ? mixHex(a.v, b.v, ease(a, u)) : a.v + (b.v - a.v) * ease(a, u);
   }
   return k[k.length-1].v;
 }
@@ -147,7 +192,7 @@ function sanitize(s, rawAssets){
   const keys = (src, min, max, def) => ({v:num(src?.v, min, max, def), k:(Array.isArray(src?.k) ? src.k : []).slice(0, 200)
     .filter(k => k && Number.isFinite(+k.t) && Number.isFinite(+k.v))
     .map(k => ({t:clamp(+k.t, 0, 60), v:clamp(+k.v, min, max), h:bool(k.h),
-      b:[0,1,2,3].map(i => num(k.b?.[i], i % 2 ? -1 : 0, i % 2 ? 2 : 1, i < 2 ? 0 : 1))}))
+      b:[0,1,2,3].map(i => num(k.b?.[i], i % 2 ? -1 : 0, i % 2 ? 2 : 1, i < 2 ? 0 : 1)), ...easeExtras(k)}))
     .sort((a, b) => a.t - b.t)});
   for (const l of s.layers.slice(0, 100)) {
     if (!l || !["text","shape","image"].includes(l.type)) continue;
@@ -168,7 +213,7 @@ function sanitize(s, rawAssets){
     Object.assign(L, {gx1:num(l.gx1, -1.5, 1.5, -dx), gy1:num(l.gy1, -1.5, 1.5, -dy), gx2:num(l.gx2, -1.5, 1.5, dx), gy2:num(l.gy2, -1.5, 1.5, dy)});
     L.colorKeys = {v:"#ffffff", k:(Array.isArray(l.colorKeys?.k) ? l.colorKeys.k : []).slice(0, 200)
       .filter(k => k && Number.isFinite(+k.t) && /^#[0-9a-f]{6}$/i.test(k.v))
-      .map(k => ({t:clamp(+k.t, 0, 60), v:k.v, h:bool(k.h), b:[0,1,2,3].map(i => num(k.b?.[i], i % 2 ? -1 : 0, i % 2 ? 2 : 1, i < 2 ? 0 : 1))}))
+      .map(k => ({t:clamp(+k.t, 0, 60), v:k.v, h:bool(k.h), b:[0,1,2,3].map(i => num(k.b?.[i], i % 2 ? -1 : 0, i % 2 ? 2 : 1, i < 2 ? 0 : 1)), ...easeExtras(k)}))
       .sort((a, b) => a.t - b.t)};
     for (const f of (Array.isArray(l.fx) ? l.fx : []).slice(0, 12)) {
       if (!f || !Object.hasOwn(EFFECTS, f.type)) continue;
@@ -213,12 +258,14 @@ function toTmrm(p, assets){
   };
   const prop_ = (parent, name, pr) => {
     const e = el(parent, "prop", {name, v:pr.v});
-    for (const k of pr.k) el(e, "key", {t:k.t, v:k.v, h:k.h, b:k.b.join(",")});
+    for (const k of pr.k) el(e, "key", {...k, b:k.b.join(",")});
   };
   const root = doc.documentElement; root.setAttribute("version", "1");
   const {layers, ...settings} = p, pe = el(root, "project", settings);
   for (const L of layers) {
-    const {text, fx, x, y, scale, rot, opacity, colorKeys, ...plain} = L, le = el(pe, "layer", plain);
+    const {text, fx, colorKeys, ...plain} = L;
+    for (const n in TRANSFORM) delete plain[n];
+    const le = el(pe, "layer", plain);
     el(le, "text").textContent = clean(text);
     for (const n in TRANSFORM) prop_(le, n, L[n]);
     prop_(le, "colorKeys", L.colorKeys);
