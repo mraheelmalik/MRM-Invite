@@ -273,6 +273,17 @@ function drawText(g, L, m, T, assets){
   });
 }
 
+const buffers = {};
+// A group is drawn on its own canvas first, so that its opacity, blending and effects act on the whole.
+function groupPicture(L, T, assets, k){
+  const w = clamp(L.w * 1.5, 1600, 3000), h = clamp(L.h * 1.5, 1600, 3000);
+  const c = buffers[L.id] || (buffers[L.id] = document.createElement("canvas"));
+  c.width = Math.round(w * k); c.height = Math.round(h * k);
+  const g = c.getContext("2d");
+  g.setTransform(k, 0, 0, k, c.width / 2, c.height / 2);
+  for (const child of L.children) drawLayer(g, child, T - L.start, assets, k);
+  return [c, w, h];
+}
 function drawLayer(g, L, T, assets, k){
   if (L.hidden || T < L.start || T > L.end) return;
   const m = pose(L, T);
@@ -286,7 +297,10 @@ function drawLayer(g, L, T, assets, k){
     if (m.glow) { g.shadowColor = L.fill === "none" ? L.strokeColor : colorAt(L, T); g.shadowBlur = m.glow * k; }
     else if (L.shadowOn) { g.shadowColor = L.shadowColor + Math.round(L.shadowAlpha * 255).toString(16).padStart(2, "0"); g.shadowBlur = L.shadow * k; g.shadowOffsetX = L.shx * k; g.shadowOffsetY = L.shy * k; }
     g.strokeStyle = L.strokeColor; g.lineWidth = L.stroke; g.lineJoin = L.join;
-    if (L.type === "text") drawText(g, L, m, T, assets);
+    if (L.type === "group") {
+      const [c, w, h] = groupPicture(L, T, assets, k);
+      g.drawImage(c, -w / 2, -h / 2, w, h);
+    } else if (L.type === "text") drawText(g, L, m, T, assets);
     else if (L.type === "image") {
       let im = image(assets, L.asset);
       if (im) {
@@ -330,8 +344,8 @@ function render(canvas, p, assets, T, selected){
     g.restore();
   }
   for (const L of p.layers) drawLayer(g, L, T, assets, k);
-  if (selected && T >= selected.start && T <= selected.end) {
-    const M = layerMatrix(pose(selected, T)), [w, h] = box(selected);
+  for (const one of [].concat(selected || [])) if (T >= one.start && T <= one.end) {
+    const M = layerMatrix(pose(one, T)), [w, h] = box(one);
     g.save(); g.strokeStyle = "#31f5ad"; g.lineWidth = 3; g.setLineDash([12, 8]);
     g.beginPath(); [[-1,-1],[1,-1],[1,1],[-1,1]].forEach(([x, y], i) => g[i ? "lineTo" : "moveTo"](...onPicture(M, x * w / 2, y * h / 2)));
     g.closePath(); g.stroke(); g.restore();

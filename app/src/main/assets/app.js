@@ -5,7 +5,7 @@ const card = $("card");
 
 let screen = "home", P = newProject(), assets = {}, draftId = "";
 let T = 0, playing = false, last = 0, recording = false, sel = "", pps = 60;
-let dock = "", tab = "Shape", fxIndex = 0, active = "", curveOpen = false, moveTab = "Position", linkSize = true, sizeAxis = "sx", curveClip = null, borderTab = "Stroke", layerClip = null;
+let dock = "", tab = "Shape", fxIndex = 0, active = "", curveOpen = false, moveTab = "Position", linkSize = true, sizeAxis = "sx", curveClip = null, borderTab = "Stroke", layerClip = null, multi = null; // multi: ids of the layers picked together
 let props = []; // animatable controls in the open panel
 let undoStack = [], redoStack = [], committed = "", saveTimer = 0;
 const audio = new Audio(); audio.loop = true;
@@ -23,6 +23,7 @@ const button = (label, onclick, props = {}) => h("button", {type:"button", textC
 
 /* ---------- icons (our own, drawn as SVG paths) ---------- */
 const ICONS = {
+  group:"M4 4h7v7H4zM13 13h7v7h-7zM15 4h5v5M9 20H4v-5", ungroup:"M3 3h8v8H3zM13 13h8v8h-8zM14 10l6-6M10 14l-6 6",
   back:"M19 12H5M11 6l-6 6 6 6", close:"M6 6l12 12M18 6L6 18", plus:"M12 5v14M5 12h14", more:"M5 12h.01M12 12h.01M19 12h.01",
   trash:"M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13", gear:"M12 9a3 3 0 100 6 3 3 0 000-6zM12 3v3M12 18v3M3 12h3M18 12h3M6 6l2 2M16 16l2 2M6 18l2-2M16 8l2-2",
   share:"M19 13v6H5V5h6M14 4h6v6M20 4l-9 9", undo:"M9 7L4 12l5 5M4 12h10a6 6 0 016 6", redo:"M15 7l5 5-5 5M20 12H10a6 6 0 00-6 6",
@@ -77,7 +78,7 @@ function commit(){
 }
 function travel(from, to){
   if (!from.length) return;
-  pause(); to.push(committed); committed = from.pop(); P = JSON.parse(committed);
+  pause(); to.push(committed); committed = from.pop(); P = JSON.parse(committed); multi = null;
   refresh(); changed();
 }
 const act = fn => () => { pause(); fn(); commit(); refresh(); };
@@ -90,7 +91,7 @@ function show(name){
 }
 async function goHome(){
   if (screen === "editor") await saveDraft();
-  draftId = ""; dock = ""; sel = ""; show("home");
+  draftId = ""; dock = ""; sel = ""; multi = null; show("home");
   const list = $("projects");
   let drafts = [];
   try { drafts = await allDrafts(); } catch (e) { status("Could not read saved projects."); }
@@ -117,7 +118,7 @@ function create(p, media = {}){
 }
 function edit(id, project, media){
   draftId = id; P = JSON.parse(JSON.stringify(project)); assets = {...media};
-  sel = ""; dock = ""; T = 0; undoStack = []; redoStack = []; committed = JSON.stringify(P); audio.dataset.id = "?";
+  sel = ""; multi = null; dock = ""; T = 0; undoStack = []; redoStack = []; committed = JSON.stringify(P); audio.dataset.id = "?";
   show("editor"); $("title").value = P.name; refresh();
 }
 
@@ -182,7 +183,7 @@ function settingsSheet(){
 function draw(){
   if (screen === "home") return;
   const view = screen === "viewer";
-  render(view ? $("viewCard") : card, P, assets, T, view || playing || recording ? null : layer());
+  render(view ? $("viewCard") : card, P, assets, T, view || playing || recording ? null : multi ? picked() : layer());
   if (!view) { if (!playing && !recording) drawHandles(); positions(); }
 }
 redraw = draw;
@@ -231,25 +232,31 @@ function positions(){
 }
 function timeline(){
   const rows = [...P.layers].reverse().filter(L => !layer() || L.id === sel).map(L => {
-    const clip = h("div", {className:"clip" + (L.id === sel ? " sel" : "")},
+    const clip = h("div", {className:"clip" + (L.id === sel || multi?.has(L.id) ? " sel" : "") + (multi ? " many" : "")},
       h("span", {dir:"auto", textContent:L.type === "text" ? L.text : L.name}), h("i", {className:"l"}), h("i", {className:"r"}));
     clip.dataset.id = L.id;
-    const all = [...Object.keys(TRANSFORM).map(n => L[n]), L.colorKeys, ...L.fx.flatMap(f => Object.values(f.p))];
+    const all = animatable(L);
     for (const t of new Set(all.flatMap(p => p.k.map(k => k.t)))) {
       const m = h("div", {className:"kf"}); m.style.left = t * pps + "px"; clip.append(m);
     }
     const eye = iconButton(L.hidden ? "eyeoff" : "eye", "Show or hide " + L.name, act(() => L.hidden = !L.hidden), {className:"eye"});
     const dot = h("i"); dot.style.background = L.type === "image" ? "#8a8fa8" : L.fill === "none" || OPEN_SHAPES.includes(L.shape) ? L.strokeColor : L.color;
     eye.append(dot);
+    if (multi) {
+      const tick = h("button", {type:"button", className:"eye tick" + (multi.has(L.id) ? " on" : ""), textContent:multi.has(L.id) ? "✓" : "○", onclick:() => toggle(L.id)});
+      tick.setAttribute("aria-label", "Select " + L.name);
+      return h("div", {className:"row"}, clip, tick);
+    }
     return h("div", {className:"row"}, clip, eye);
   });
-  if (P.music && !layer()) { const clip = h("div", {className:"clip audio", textContent:"♪ Music (tap to remove)"}); clip.dataset.id = "music"; rows.push(h("div", {className:"row"}, clip)); }
+  if (P.music && !layer() && !multi) { const clip = h("div", {className:"clip audio", textContent:"♪ Music (tap to remove)"}); clip.dataset.id = "music"; rows.push(h("div", {className:"row"}, clip)); }
   $("tracks").replaceChildren(...rows);
   positions();
 }
 const touches = new Map();
-let drag = null;
+let drag = null, holdTimer = 0;
 $("timeline").onpointerdown = e => {
+  clearTimeout(holdTimer);
   if (e.target.closest(".eye")) return;
   const clip = e.target.closest(".clip");
   $("timeline").setPointerCapture(e.pointerId);
@@ -258,7 +265,10 @@ $("timeline").onpointerdown = e => {
   const L = clip && P.layers.find(l => l.id === clip.dataset.id);
   const mode = L && L.id === sel ? e.target.className === "l" || e.target.className === "r" ? e.target.className : "move" : "scrub";
   pause();
-  drag = {mode, L, clip:clip?.dataset.id, x:e.clientX, y:e.clientY, T, start:L?.start, end:L?.end, moved:false};
+  drag = {mode, L, clip:clip?.dataset.id, x:e.clientX, y:e.clientY, T, start:L?.start, end:L?.end, moved:false,
+    inner:(L?.children || []).map(c => [c.start, c.end])};
+  // holding a layer starts picking several
+  if (L && !multi && mode !== "l" && mode !== "r") holdTimer = setTimeout(() => { if (drag && !drag.moved) { drag = null; startMulti(L.id); } }, 550);
 };
 $("timeline").onpointermove = e => {
   if (!touches.has(e.pointerId) || !drag) return;
@@ -270,15 +280,20 @@ $("timeline").onpointermove = e => {
   }
   const dx = e.clientX - drag.x;
   if (Math.abs(dx) < 4 && !drag.moved) return;
-  drag.moved = true;
+  drag.moved = true; clearTimeout(holdTimer);
   const dt = dx / pps, {L, start, end} = drag, round = v => Math.round(v * 20) / 20;
   if (drag.mode === "scrub") return setTime(drag.T - dt);
-  if (drag.mode === "l") L.start = clamp(round(start + dt), 0, end - .1);
+  if (drag.mode === "l") {
+    L.start = clamp(round(start + dt), 0, end - .1);
+    // what is inside a group stays where it is in time
+    (L.children || []).forEach((c, i) => { c.start = +(drag.inner[i][0] - (L.start - start)).toFixed(2); c.end = +(drag.inner[i][1] - (L.start - start)).toFixed(2); });
+  }
   else if (drag.mode === "r") L.end = clamp(round(end + dt), start + .1, P.duration);
   else { L.start = clamp(round(start + dt), 0, P.duration - (end - start)); L.end = +(L.start + end - start).toFixed(2); }
   draw();
 };
 $("timeline").onpointerup = $("timeline").onpointercancel = e => {
+  clearTimeout(holdTimer);
   touches.delete(e.pointerId);
   const d = drag;
   if (!d || d.mode === "zoom") { if (!touches.size) drag = null; return; }
@@ -286,12 +301,13 @@ $("timeline").onpointerup = $("timeline").onpointercancel = e => {
   if (d.moved) { if (d.mode !== "scrub") { commit(); refresh(); } else renderDock(); return; }
   if (e.type === "pointercancel") return;
   if (d.clip === "music") return act(() => P.music = "")();
+  if (multi) { if (d.clip) toggle(d.clip); return; }
   select(d.clip || "");
 };
 
 /* ---------- selection and dock ---------- */
 function select(id){
-  sel = id; dock = ""; picking = false; active = ""; curveOpen = false; fxIndex = 0;
+  multi = null; sel = id; dock = ""; picking = false; active = ""; curveOpen = false; fxIndex = 0;
   const L = layer();
   if (L && (T < L.start || T > L.end)) T = L.start + Math.min(1, (L.end - L.start) / 2);
   refresh();
@@ -308,11 +324,13 @@ function renderDock(){
   box_.hidden = !dock && !L;
   box_.classList.toggle("panel", !!(L && dock && dock !== "add"));
   box_.classList.toggle("adding", dock === "add");
-  $("fab").hidden = !!(dock || L);
+  box_.classList.toggle("multi", !!multi);
+  $("fab").hidden = !!(dock || L || multi);
   layerBar(L);
   box_.replaceChildren();
   props = [];
-  if (dock === "add") addPanel(box_);
+  if (multi) { box_.hidden = false; multiTools(box_); }
+  else if (dock === "add") addPanel(box_);
   else if (L && !dock) layerTools(box_, L);
   else if (L && curveOpen && curveProps(L)) curveView(box_, L, curveProps(L));
   else if (L && dock === "Move & Transform") { curveOpen = false; transformView(box_, L); }
@@ -332,7 +350,8 @@ function renderDock(){
 }
 // The top bar turns into the layer's own bar while a layer is selected.
 function layerBar(L){
-  $("projectBar").hidden = !!L; $("layerBar").hidden = !L;
+  $("projectBar").hidden = !!(L || multi); $("layerBar").hidden = !(L || multi);
+  if (multi) return multiBar();
   if (!L) return;
   const i = P.layers.indexOf(L), back = dock && dock !== "add";
   const swapWith = j => act(() => { if (P.layers[j]) [P.layers[i], P.layers[j]] = [P.layers[j], P.layers[i]]; });
@@ -340,7 +359,7 @@ function layerBar(L){
   const menu = () => sheet(h("h3", {textContent:L.name}), ...[
     ["Flip horizontally", act(() => L.flipX = !L.flipX)], ["Flip vertically", act(() => L.flipY = !L.flipY)],
     ["Fit to frame", act(() => toFrame(L, "fit"))], ["Fill frame", act(() => toFrame(L, "fill"))], ["Stretch to frame", act(() => toFrame(L, "stretch"))],
-    ["Copy layer", () => copyLayer(L)], ["Paste layer", pasteLayer, !layerClip], ["Paste style", act(() => pasteStyle(L)), !layerClip],
+    ["Select multiple", () => startMulti(L.id)], ["Copy layer", () => copyLayer(L)], ["Paste layer", pasteLayer, !layerClip], ["Paste style", act(() => pasteStyle(L)), !layerClip],
     ["Bring forward", swapWith(i + 1)], ["Send backward", swapWith(i - 1)], [L.hidden ? "Show layer" : "Hide layer", act(() => L.hidden = !L.hidden)]
   ].map(([label, fn, off]) => button(label, () => { closeSheet(); fn(); }, {className:"big", disabled:!!off})));
   $("layerBar").replaceChildren(iconButton("back", "Back", () => back ? open_("") : select("")), title,
@@ -357,7 +376,7 @@ function toFrame(L, how){
   setTransform(L, "x", 0); setTransform(L, "y", 0); setTransform(L, "skx", 0); setTransform(L, "sky", 0);
 }
 function copyLayer(L){
-  layerClip = JSON.parse(JSON.stringify({layer:L, assets:Object.fromEntries([L.asset, L.media].filter(id => assets[id]).map(id => [id, assets[id]]))}));
+  layerClip = JSON.parse(JSON.stringify({layer:L, assets:Object.fromEntries(allLayers([L]).flatMap(l => [l.asset, l.media]).filter(id => assets[id]).map(id => [id, assets[id]]))}));
   status("Layer copied."); buttons();
 }
 function pasteLayer(){
@@ -390,12 +409,12 @@ function layerTools(parent, L){
     tool("split", "Split", cut(() => split(L))),
     tool("trimEnd", "Trim end", cut(() => L.end = +T.toFixed(2))));
   row("main",
-    tool("fill", "Color & Fill", () => open_("Color & Fill")),
+    Object.assign(tool("fill", "Color & Fill", () => open_("Color & Fill")), {disabled:L.type === "group"}),
     tool("border", "Border & Shadow", () => open_("Border & Shadow")),
     tool("blend", "Blending & Opacity", () => open_("Blending & Opacity")));
   row("more",
     tool("move", "Move & Transform", () => open_("Move & Transform")),
-    tool("edit", L.type === "text" ? "Edit Text" : "Size & Shape", () => open_("Edit")),
+    L.type === "group" ? tool("ungroup", "Ungroup", act(() => ungroup(L))) : tool("edit", L.type === "text" ? "Edit Text" : "Size & Shape", () => open_("Edit")),
     tool("star", "Presets", () => open_("Presets")),
     tool("fx", "Effects", () => open_("Effects")));
 }
@@ -426,10 +445,100 @@ function sideBar(side, body, L){
       button("Reset value and keyframes", () => { closeSheet(); act(() => { p.k = []; p.v = now.def; })(); }, {className:"big"}))));
 }
 
+const animatable = L => [...Object.keys(TRANSFORM).map(n => L[n]), L.colorKeys, ...L.fx.flatMap(f => Object.values(f.p))];
+
+/* ---------- picking several layers, and groups ---------- */
+const picked = () => P.layers.filter(l => multi?.has(l.id));
+function startMulti(id){ pause(); sel = ""; dock = ""; curveOpen = false; picking = false; multi = new Set([id]); refresh(); }
+function stopMulti(){ multi = null; refresh(); }
+function toggle(id){ multi.has(id) ? multi.delete(id) : multi.add(id); refresh(); }
+function multiBar(){
+  $("layerBar").replaceChildren(iconButton("close", "Stop selecting", stopMulti), h("b", {textContent:`${multi.size} selected`}),
+    iconButton("group", "Group", () => makeGroup(), {disabled:!multi.size}),
+    iconButton("copy", "Duplicate selected", () => duplicatePicked(), {disabled:!multi.size}),
+    iconButton("trash", "Delete selected", act(() => { P.layers = P.layers.filter(l => !multi.has(l.id)); multi = null; }), {disabled:!multi.size}));
+}
+function multiTools(parent){
+  const tool = (name, label, fn, off = !multi.size) => { const b = h("button", {type:"button", onclick:fn, title:label, disabled:off}); b.innerHTML = icon(name) + `<span>${label}</span>`; return b; };
+  // moves each picked layer in time, keeping its length where there is room
+  const moveTo = start => act(() => { for (const L of picked()) { const len = L.end - L.start; L.start = +clamp(start(len), 0, P.duration - .1).toFixed(2); L.end = +Math.min(P.duration, L.start + len).toFixed(2); } });
+  parent.append(h("div", {className:"tools main"},
+    tool("group", "Group", () => makeGroup()),
+    tool("trimStart", "Start at playhead", moveTo(() => T)),
+    tool("trimEnd", "End at playhead", moveTo(len => T - len))),
+    h("div", {className:"tools more"},
+    tool("eyeoff", "Hide or show", act(() => { const hide = picked().some(l => !l.hidden); picked().forEach(l => l.hidden = hide); })),
+    tool("copy", "Duplicate", () => duplicatePicked()),
+    tool("up", "To front", act(() => { const list = picked(); P.layers = [...P.layers.filter(l => !multi.has(l.id)), ...list]; })),
+    tool("template", "Select all", () => { multi = new Set(P.layers.map(l => l.id)); refresh(); }, false)),
+    h("small", {className:"hint", textContent:"Drag on the preview to move the selected layers together."}));
+}
+function duplicatePicked(){
+  if (P.layers.length + multi.size > 100) return status("A project can have 100 layers.");
+  act(() => {
+    const copies = picked().map(l => ({...JSON.parse(JSON.stringify(l)), id:uid()}));
+    P.layers.push(...copies); multi = new Set(copies.map(l => l.id));
+  })();
+}
+function groupDepth(L){ return L.children ? 1 + Math.max(0, ...L.children.map(groupDepth)) : 0; }
+function makeGroup(){
+  const list = picked();
+  if (!list.length) return;
+  if (list.some(l => groupDepth(l) >= 3)) return status("Groups can be nested three deep.");
+  act(() => {
+    // the group's box surrounds its layers as they are halfway through their time
+    const xs = [], ys = [];
+    for (const L of list) {
+      const M = layerMatrix(pose(L, (L.start + L.end) / 2)), [w, hh] = box(L);
+      for (const [x, y] of [[-1,-1],[1,-1],[1,1],[-1,1]]) { const q = onPicture(M, x * w / 2, y * hh / 2); if (Number.isFinite(q[0] + q[1])) { xs.push(q[0]); ys.push(q[1]); } }
+    }
+    const span = v => v.length ? [Math.min(...v), Math.max(...v)] : [0, 0], [x0, x1] = span(xs), [y0, y1] = span(ys);
+    const cx = Math.round((x0 + x1) / 2), cy = Math.round((y0 + y1) / 2);
+    const start = Math.min(...list.map(l => l.start)), end = Math.max(...list.map(l => l.end));
+    const at = P.layers.indexOf(list.at(-1)) - (list.length - 1);
+    for (const L of list) {
+      for (const [p, c] of [[L.x, cx], [L.y, cy]]) { p.v -= c; p.k.forEach(k => k.v -= c); }
+      L.start = +(L.start - start).toFixed(2); L.end = +(L.end - start).toFixed(2);
+    }
+    const G = newLayer("group", {name:"Group " + (P.layers.filter(l => l.type === "group").length + 1), start, end, children:list,
+      w:clamp(Math.round(x1 - x0), 4, 2000), h:clamp(Math.round(y1 - y0), 4, 2000), x:prop(cx), y:prop(cy)});
+    P.layers = P.layers.filter(l => !multi.has(l.id));
+    P.layers.splice(at, 0, G);
+    multi = null; sel = G.id;
+  })();
+}
+// Puts the layers back, placed as the group showed them. The group's own animation and effects are not kept.
+function ungroup(G){
+  const at = clamp(T, G.start, G.end), m = pose({...G, fx:[]}, at), M = layerMatrix(m), mirrored = m.sx * m.sy < 0;
+  const back = [];
+  for (const L of G.children) {
+    const times = [...new Set([...L.x.k, ...L.y.k].map(k => k.t))].sort((a, b) => a - b);
+    const place = (x, y) => onPicture(M, x, y).map(v => +clamp(v, -2000, 2000).toFixed(2));
+    const points = times.map(t => place(value(L.x, t), value(L.y, t))), still = place(L.x.v, L.y.v);
+    [L.x, L.y].forEach((p, i) => {
+      p.k = times.map((t, n) => ({...(keyAt(p, t) || {h:false, b:[...CURVES.Linear]}), t, v:points[n][i]}));
+      p.v = still[i];
+    });
+    for (const [p, fn] of [[L.rot, v => clamp((mirrored ? -v : v) + m.r, -720, 720)], [L.scale, v => clamp(v * m.s, 0, 6)],
+      [L.sx, v => clamp(v * Math.abs(m.sx), 0, 50)], [L.sy, v => clamp(v * Math.abs(m.sy), 0, 50)], [L.opacity, v => v * m.o]]) { p.v = fn(p.v); p.k.forEach(k => k.v = fn(k.v)); }
+    if (m.sx < 0) L.flipX = !L.flipX;
+    if (m.sy < 0) L.flipY = !L.flipY;
+    let start = G.start + L.start;
+    const end = Math.min(G.end, G.start + L.end);
+    L.start = +start.toFixed(2); L.end = +end.toFixed(2);
+    if (end - Math.max(start, G.start) < .05) continue;
+    if (start < G.start) trim(L, +(G.start - start).toFixed(2));
+    if (back.some(o => o.id === L.id) || P.layers.some(o => o.id === L.id)) L.id = uid();
+    back.push(L);
+  }
+  P.layers.splice(P.layers.indexOf(G), 1, ...back);
+  sel = ""; multi = back.length ? new Set(back.map(l => l.id)) : null;
+}
+
 // Removes the first `cut` seconds of a layer and keeps its animation in step.
 function trim(L, cut){
-  const all = [...Object.keys(TRANSFORM).map(n => L[n]), L.colorKeys, ...L.fx.flatMap(f => Object.values(f.p))];
-  for (const p of all) if (p.k.length) {
+  for (const c of L.children || []) { c.start = +(c.start - cut).toFixed(2); c.end = +(c.end - cut).toFixed(2); }
+  for (const p of animatable(L)) if (p.k.length) {
     const at = value(p, cut), before = p.k.filter(k => k.t <= cut).pop() || p.k[0];
     p.k = [{...before, t:0, v:at, b:[...before.b]}, ...p.k.filter(k => k.t > cut).map(k => ({...k, t:+(k.t - cut).toFixed(2)}))];
   }
@@ -877,7 +986,7 @@ const panels = {
     }
   },
   "Border & Shadow"(el, L){
-    const element = !!ELEMENTS[L.shape];
+    const element = !!ELEMENTS[L.shape] || L.type === "group";
     if (element) borderTab = "Shadow";
     el.append(h("div", {className:"modes"}, ...["Stroke","Shadow"].map(n => button(n, () => { borderTab = n; renderDock(); }, {className:borderTab === n ? "on" : "", disabled:element && n === "Stroke"}))));
     const stroke = borderTab === "Stroke", on = stroke ? L.stroke > 0 : L.shadowOn;
@@ -1078,6 +1187,22 @@ card.onpointerdown = e => {
   pause(); card.setPointerCapture(e.pointerId);
   if (picking) return pickColor(e);
   const p = point(e);
+  if (multi) {
+    const from = picked().map(L => ({L, x:value(L.x, local(L)), y:value(L.y, local(L))}));
+    let moved = false;
+    card.onpointermove = ev => {
+      const q = point(ev), dx = q[0] - p[0], dy = q[1] - p[1];
+      if (!moved && Math.hypot(dx, dy) < 8) return;
+      moved = true;
+      for (const one of from) { setTransform(one.L, "x", one.x + dx); setTransform(one.L, "y", one.y + dy); }
+      draw();
+    };
+    card.onpointerup = card.onpointercancel = ev => {
+      card.onpointermove = drag_; card.onpointerup = card.onpointercancel = drop_;
+      if (moved) { commit(); timeline(); } else if (ev.type === "pointerup") { const L = hit(p); if (L) toggle(L.id); }
+    };
+    return;
+  }
   const G = gradientShown();
   if (G && !pointers.size) {
     const near = handlePoints(G).map(q => Math.hypot(q[0] - p[0], q[1] - p[1]));
@@ -1250,6 +1375,7 @@ function goBack(){
   if (recording) return true;
   if (!$("shade").hidden) closeSheet();
   else if (screen === "home") return false;
+  else if (screen === "editor" && multi) stopMulti();
   else if (screen === "editor" && dock) open_("");
   else if (screen === "editor" && sel) select("");
   else goHome();

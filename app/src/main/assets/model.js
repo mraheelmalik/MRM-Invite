@@ -200,12 +200,14 @@ function sanitize(s, rawAssets){
     .map(k => ({t:clamp(+k.t, 0, 60), v:clamp(+k.v, min, max), h:bool(k.h),
       b:[0,1,2,3].map(i => num(k.b?.[i], i % 2 ? -1 : 0, i % 2 ? 2 : 1, i < 2 ? 0 : 1)), ...easeExtras(k)}))
     .sort((a, b) => a.t - b.t)});
-  for (const l of s.layers.slice(0, 100)) {
-    if (!l || !["text","shape","image"].includes(l.type)) continue;
+  let count = 0;
+  // Layers inside a group keep times counted from the start of the group, which may be negative after a trim.
+  const layer = (l, siblings, depth) => {
+    if (!l || !["text","shape","image","group"].includes(l.type) || (l.type === "group" && depth >= 3) || ++count > 300) return;
     const L = newLayer(l.type);
-    if (/^i[a-z0-9]{1,30}$/.test(l.id) && !p.layers.some(o => o.id === l.id)) L.id = l.id;
-    const end = num(l.end, .1, duration, duration);
-    Object.assign(L, {name:str(l.name, 40, l.type), hidden:bool(l.hidden), end, start:num(l.start, 0, end - .1, 0), text:str(l.text, 300),
+    if (/^i[a-z0-9]{1,30}$/.test(l.id) && !siblings.some(o => o.id === l.id)) L.id = l.id;
+    const low = depth ? -60 : 0, end = num(l.end, low + .1, depth ? 60 : duration, duration);
+    Object.assign(L, {name:str(l.name, 40, l.type), hidden:bool(l.hidden), end, start:num(l.start, low, end - .1, Math.max(low, 0)), text:str(l.text, 300),
       font:one(l.font, FONTS, "serif"), size:num(l.size, 10, 300, 64), bold:bool(l.bold), italic:bool(l.italic),
       shape:one(l.shape, [...SHAPES, ...OPEN_SHAPES, ...Object.keys(ELEMENTS)], "square"), align:one(l.align, ALIGNS, "center"), w:num(l.w, 4, 2000, 240), h:num(l.h, 4, 2000, 240),
       asset:assets[l.asset]?.startsWith("data:image/") ? l.asset : "", fill:one(l.fill, [...FILLS, "media"], "solid"), alpha:num(l.alpha, 0, 1, 1), tinted:bool(l.tinted),
@@ -232,12 +234,19 @@ function sanitize(s, rawAssets){
       for (const [n, [a, b, d]] of Object.entries(EFFECTS[f.type].p)) fx.p[n] = keys(f.p?.[n], a, b, d);
       L.fx.push(fx);
     }
-    p.layers.push(L);
-  }
+    if (L.type === "group") {
+      L.children = [];
+      for (const child of (Array.isArray(l.children) ? l.children : []).slice(0, 100)) layer(child, L.children, depth + 1);
+    }
+    siblings.push(L);
+  };
+  for (const l of s.layers.slice(0, 100)) layer(l, p.layers, 0);
   return {project:p, assets};
 }
+// Every layer, including those inside groups.
+const allLayers = list => list.flatMap(l => [l, ...allLayers(l.children || [])]);
 function usedAssets(p, all){
-  const used = new Set([p.music, ...p.layers.flatMap(l => [l.asset, l.media])]);
+  const used = new Set([p.music, ...allLayers(p.layers).flatMap(l => [l.asset, l.media])]);
   return Object.fromEntries(Object.entries(all).filter(([k]) => used.has(k)));
 }
 
@@ -273,15 +282,17 @@ function toTmrm(p, assets){
   };
   const root = doc.documentElement; root.setAttribute("version", "1");
   const {layers, ...settings} = p, pe = el(root, "project", settings);
-  for (const L of layers) {
-    const {text, fx, colorKeys, ...plain} = L;
+  const write = (parent, L) => {
+    const {text, fx, colorKeys, children, ...plain} = L;
     for (const n in TRANSFORM) delete plain[n];
-    const le = el(pe, "layer", plain);
+    const le = el(parent, "layer", plain);
     el(le, "text").textContent = clean(text);
     for (const n in TRANSFORM) prop_(le, n, L[n]);
     prop_(le, "colorKeys", L.colorKeys);
     for (const f of fx) { const fe = el(le, "effect", {type:f.type, color:f.color}); for (const [n, pr] of Object.entries(f.p)) prop_(fe, n, pr); }
-  }
+    for (const child of children || []) write(le, child);
+  };
+  for (const L of layers) write(pe, L);
   for (const [id, data] of Object.entries(usedAssets(p, assets))) el(root, "asset", {id}).textContent = data;
   return '<?xml version="1.0" encoding="UTF-8"?>\n' + new XMLSerializer().serializeToString(doc);
 }
@@ -294,8 +305,9 @@ function fromTmrm(text){
   const props = e => Object.fromEntries(kids(e, "prop").map(pr => [pr.getAttribute("name"),
     {v:pr.getAttribute("v"), k:kids(pr, "key").map(k => ({...attrs(k), b:(k.getAttribute("b") || "").split(",")}))}]));
   const pe = kids(root, "project")[0];
-  const project = {...attrs(pe), layers:kids(pe, "layer").map(le => ({...attrs(le), text:kids(le, "text")[0]?.textContent || "", ...props(le),
-    fx:kids(le, "effect").map(f => ({...attrs(f), p:props(f)}))}))};
+  const read = (le, depth) => ({...attrs(le), text:kids(le, "text")[0]?.textContent || "", ...props(le),
+    fx:kids(le, "effect").map(f => ({...attrs(f), p:props(f)})), children:depth < 4 ? kids(le, "layer").map(c => read(c, depth + 1)) : []});
+  const project = {...attrs(pe), layers:kids(pe, "layer").map(le => read(le, 0))};
   return sanitize(project, Object.fromEntries(kids(root, "asset").map(a => [a.getAttribute("id"), a.textContent])));
 }
 
