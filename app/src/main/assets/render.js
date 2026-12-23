@@ -45,9 +45,10 @@ function videoFrame(L, assets, t){
   const el = v.el; v.used = videoClock.stamp;
   // a draft thumbnail must not move the video away from what the preview shows
   if (videoClock.passive || el.readyState < 1) return el.readyState >= 2 && !el.seeking ? el : v.still;
-  const end = Math.max(0, (el.duration || L.srcLen) - .05), want = clamp(L.trimIn + t * L.speed, 0, end);
+  // a video prepared on the phone may not say how long it is
+  const end = Math.max(0, (Number.isFinite(el.duration) ? el.duration : L.srcLen) - .05), want = clamp(sourceAt(L, t), 0, end);
   if (videoClock.playing && want < end) {
-    el.playbackRate = L.speed; el.volume = L.vol; el.muted = videoClock.silent || L.vol === 0;
+    el.playbackRate = speedAt(L, t); el.volume = L.vol; el.muted = videoClock.silent || L.vol === 0;
     if (el.paused) { el.currentTime = want; el.play().catch(() => {}); }
     else if (Math.abs(el.currentTime - want) > .3) el.currentTime = want;
   } else {
@@ -70,6 +71,41 @@ function chromaKey(im, id, color, tolerance){
   x.putImageData(d, 0, 0);
   keyed[id] = {key, src:im.src, canvas:c};
   return c;
+}
+
+// Chroma key for moving pictures, done by the graphics chip because it runs on every frame.
+let keyGL = null;
+function keyer(){
+  if (keyGL !== null) return keyGL;
+  const canvas = document.createElement("canvas"), gl = canvas.getContext("webgl");
+  if (!gl) return keyGL = false;
+  const program = gl.createProgram();
+  for (const [type, source] of [[gl.VERTEX_SHADER, "attribute vec2 uv; varying vec2 at; void main(){ at = uv; gl_Position = vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0); }"],
+    [gl.FRAGMENT_SHADER, "precision mediump float; uniform sampler2D picture; uniform vec3 key; uniform float limit; varying vec2 at; void main(){ vec4 c = texture2D(picture, at); float a = step(limit, distance(c.rgb, key)); gl_FragColor = vec4(c.rgb * a, c.a * a); }"]]) {
+    const shader = gl.createShader(type); gl.shaderSource(shader, source); gl.compileShader(shader); gl.attachShader(program, shader);
+  }
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return keyGL = false;
+  gl.useProgram(program);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0,0, 1,0, 0,1, 1,1]), gl.STATIC_DRAW);
+  const uv = gl.getAttribLocation(program, "uv");
+  gl.enableVertexAttribArray(uv); gl.vertexAttribPointer(uv, 2, gl.FLOAT, false, 0, 0);
+  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+  for (const [name, val] of [[gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR]]) gl.texParameteri(gl.TEXTURE_2D, name, val);
+  return keyGL = {canvas, gl, key:gl.getUniformLocation(program, "key"), limit:gl.getUniformLocation(program, "limit")};
+}
+function keyFrame(source, color, tolerance){
+  const k = keyer(), w = source.videoWidth || source.width, h = source.videoHeight || source.height;
+  if (!k || !w) return source;
+  const {canvas, gl} = k;
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  gl.viewport(0, 0, w, h);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+  gl.uniform3f(k.key, ...[1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16) / 255));
+  gl.uniform1f(k.limit, tolerance / 255);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  return canvas;
 }
 
 // Bundled Noto fonts, with the phone's own fonts as a fallback.
@@ -278,7 +314,7 @@ function tintImage(im, L, T, assets){
 // Position, size and visibility of a layer at a moment, after movement effects.
 function pose(L, T){
   const t = T - L.start;
-  const m = {x:value(L.x, t), y:value(L.y, t), s:value(L.scale, t), r:value(L.rot, t), o:value(L.opacity, t), sx:value(L.sx, t) * (L.flipX ? -1 : 1), sy:value(L.sy, t) * (L.flipY ? -1 : 1), kx:value(L.skx, t), ky:value(L.sky, t), z:value(L.z, t), rx:value(L.rx, t), ry:value(L.ry, t),
+  const m = {x:value(L.x, t), y:value(L.y, t), s:value(L.scale, t), r:value(L.rot, t), o:value(L.opacity, t), sx:value(L.sx, t) * (L.flipX ? -1 : 1), sy:value(L.sy, t) * (L.flipY ? -1 : 1), kx:value(L.skx, t), ky:value(L.sky, t), z:value(L.z, t), rx:value(L.rx, t), ry:value(L.ry, t), pvx:value(L.pvx, t), pvy:value(L.pvy, t),
     filters:[], reveal:[], shine:null, glow:0, draw:null, copies:1, dx:0, dy:0, from:0, to:1, chroma:null};
   for (const f of L.fx) {
     const v = n => value(f.p[n], t), wave = n => Math.sin(t * v(n) * Math.PI * 2);
@@ -473,12 +509,16 @@ function drawLayer(g, L, T, assets, k, view){
   tilts++;
   flatLayer(flat, L, m, T, assets, k, wide, "source-over");
   tilts--;
-  const centre = M.multiply(layerMatrix(m));
-  warp(g, sheet, px, py, centre.e, centre.f, m.rx * Math.PI / 180, m.ry * Math.PI / 180, L.blend);
+  warp(g, sheet, px, py, ...pivotOf(M, m), m.rx * Math.PI / 180, m.ry * Math.PI / 180, L.blend);
 }
 // The layer whose points or handles are being edited is shown flat, so that they sit on it.
 const flatten = {id:""};
 const tiltOf = (L, m) => L.id !== flatten.id && !!(m.rx % 360 || m.ry % 360);
+// The point a layer turns about, on the canvas: its centre, unless it came out of a turned group.
+const pivotOf = (M, m) => {
+  const P0 = new DOMMatrix().translate(eye.x, eye.y).scale(depth(m)).translate(-eye.x, -eye.y);
+  return onPicture(M.multiply(P0), m.x + m.pvx, m.y + m.pvy);
+};
 const tiltSheet = [];
 let tilts = 0, tiltGL = null;
 function tilter(){
@@ -564,7 +604,7 @@ function paintLayer(g, L, m, T, assets, k, view, blend){
       let im = L.type === "video" ? videoFrame(L, assets, T - L.start) : image(assets, L.asset);
       if (!im && L.type === "video") { g.fillStyle = "#3a3f55"; g.fillRect(-L.w/2, -L.h/2, L.w, L.h); }
       if (im) {
-        if (m.chroma && L.type === "image") im = chromaKey(im, L.asset, ...m.chroma);
+        if (m.chroma) im = L.type === "image" ? chromaKey(im, L.asset, ...m.chroma) : keyFrame(im, ...m.chroma);
         if (L.tinted && L.type === "image") im = tintImage(im, L, T, assets);
         g.drawImage(im, -L.w/2, -L.h/2, L.w, L.h);
         if (L.stroke) {
@@ -622,11 +662,11 @@ function render(canvas, p, assets, T, selected){
     let quad = [[-1,-1],[1,-1],[1,1],[-1,1]].map(([x, y]) => onPicture(M, x * w / 2, y * h / 2));
     if (tiltOf(one, m)) {
       // the outline follows the layer as it is turned in space
-      const S = g.getTransform(), C = S.multiply(M), far = Math.hypot(g.canvas.width, g.canvas.height) * 1.2, a = m.rx * Math.PI / 180, b = m.ry * Math.PI / 180;
+      const S = g.getTransform(), [cx, cy] = pivotOf(S, m), far = Math.hypot(g.canvas.width, g.canvas.height) * 1.2, a = m.rx * Math.PI / 180, b = m.ry * Math.PI / 180;
       quad = quad.map(q => {
-        const [px, py] = onPicture(S, ...q), dx = px - C.e, dy = py - C.f, y = dy * Math.cos(a), z = dy * Math.sin(a);
+        const [px, py] = onPicture(S, ...q), dx = px - cx, dy = py - cy, y = dy * Math.cos(a), z = dy * Math.sin(a);
         const x = dx * Math.cos(b) + z * Math.sin(b), f = far / (far + z * Math.cos(b) - dx * Math.sin(b));
-        return [C.e + x * f, C.f + y * f];
+        return [cx + x * f, cy + y * f];
       });
       g.setTransform(1, 0, 0, 1, 0, 0);
     }

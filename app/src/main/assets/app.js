@@ -124,7 +124,8 @@ function create(p, media = {}){
   return saveDraft();
 }
 function edit(id, project, media){
-  draftId = id; root = null; path = []; P = JSON.parse(JSON.stringify(project)); assets = {...media};
+  const clean = sanitize(JSON.parse(JSON.stringify(project)), media);
+  draftId = id; root = null; path = []; P = clean.project; assets = clean.assets;
   sel = ""; multi = null; dock = ""; T = 0; undoStack = []; redoStack = []; committed = JSON.stringify(P); audio.dataset.id = "?";
   show("editor"); $("title").value = P.name; refresh();
 }
@@ -309,7 +310,7 @@ $("timeline").onpointermove = e => {
   if (drag.mode === "l") {
     if (L.type === "video") drag.trim ??= L.trimIn;
     L.start = clamp(round(start + dt), 0, end - .1);
-    if (L.type === "video") L.trimIn = +clamp(drag.trim + (L.start - start) * L.speed, 0, 3600).toFixed(3);
+    if (L.type === "video") { const moved = L.start - start; L.trimIn = +clamp(drag.trim + (moved > 0 ? sourceAt({...L, trimIn:0}, moved) : moved * speedAt(L, 0)), 0, 3600).toFixed(3); }
     // what is inside a group stays where it is in time
     (L.children || []).forEach((c, i) => { c.start = +(drag.inner[i][0] - (L.start - start)).toFixed(2); c.end = +(drag.inner[i][1] - (L.start - start)).toFixed(2); });
   }
@@ -487,7 +488,7 @@ function sideBar(side, body, L){
       button("Reset value and keyframes", () => { closeSheet(); act(() => { p.k = []; p.v = now.def; })(); }, {className:"big"}))));
 }
 
-const animatable = L => [...Object.keys(TRANSFORM).map(n => L[n]), L.colorKeys, ...L.fx.flatMap(f => Object.values(f.p))];
+const animatable = L => [...Object.keys(TRANSFORM).map(n => L[n]), L.colorKeys, L.ramp, ...L.fx.flatMap(f => Object.values(f.p))];
 
 /* ---------- picking several layers, and groups ---------- */
 const groupAt = n => path.slice(0, n).reduce((g, id) => g.children.find(l => l.id === id), {children:(root || P).layers});
@@ -605,13 +606,19 @@ function record(p, points, tol){
   p.k = few.every(q => Math.abs(q[1] - few[0][1]) <= tol) ? [] : few.map(([t, v]) => ({t:+t.toFixed(2), v:+v.toFixed(4), h:false, b:[...CURVES.Linear]}));
 }
 // Writes the group's movement into a layer. A layer's place is rotation × scale × one skew, which can express any combination.
+// A group turned in space turns each layer by the same angle about the same point.
 function bake(L, G){
-  const len = L.end - L.start, n = Math.max(1, Math.ceil(len * P.fps)), out = {x:[], y:[], rot:[], sx:[], sy:[], skx:[], opacity:[]};
-  const plain = {...L, fx:[], z:prop(0)}, fx = L.flipX ? -1 : 1, fy = L.flipY ? -1 : 1;
+  const len = L.end - L.start, n = Math.max(1, Math.ceil(len * P.fps));
+  const out = {x:[], y:[], rot:[], sx:[], sy:[], skx:[], opacity:[], z:[], rx:[], ry:[], pvx:[], pvy:[]};
+  const plain = {...L, fx:[]}, fx = L.flipX ? -1 : 1, fy = L.flipY ? -1 : 1;
+  const turned = ["rx","ry"].some(name => G[name].v || G[name].k.length);
+  // inside a group, depth is measured from the group's own centre
+  const spot = [eye.x, eye.y];
+  eye.x = eye.y = 0;
   let last = null;
   for (let i = 0; i <= n; i++) {
     const u = len * i / n, inside = L.start + u, g = pose(G, G.start + inside), c = pose(plain, inside);
-    const M = layerMatrix(g).multiply(layerMatrix(c));
+    const space = layerMatrix({...g, z:0}), M = space.multiply(layerMatrix(c));
     let sx = Math.hypot(M.a, M.b), angle = sx > 1e-6 ? Math.atan2(M.b, M.a) : (last ?? 0) * Math.PI / 180;
     const cos = Math.cos(angle), sin = Math.sin(angle);
     let sy = -sin * M.c + cos * M.d, deg = angle * 180 / Math.PI, skew = sx > 1e-6 ? Math.atan((cos * M.c + sin * M.d) / sx) * 180 / Math.PI : 0;
@@ -623,8 +630,12 @@ function bake(L, G){
     out.x.push([u, clamp(M.e, -2000, 2000)]); out.y.push([u, clamp(M.f, -2000, 2000)]); out.rot.push([u, clamp(deg, -720, 720)]);
     out.sx.push([u, clamp(sx * fx, -50, 50)]); out.sy.push([u, clamp(sy * fy, -50, 50)]); out.skx.push([u, clamp(skew, -80, 80)]);
     out.opacity.push([u, clamp(c.o, 0, 1) * clamp(g.o, 0, 1)]);
+    const pivot = turned ? [g.x, g.y] : onPicture(space, c.x + c.pvx, c.y + c.pvy);
+    out.z.push([u, g.z]); out.rx.push([u, clamp(g.rx + c.rx, -720, 720)]); out.ry.push([u, clamp(g.ry + c.ry, -720, 720)]);
+    out.pvx.push([u, clamp(pivot[0] - M.e, -5000, 5000)]); out.pvy.push([u, clamp(pivot[1] - M.f, -5000, 5000)]);
   }
-  for (const [name, tol] of [["x",.5], ["y",.5], ["rot",.3], ["sx",.004], ["sy",.004], ["skx",.3], ["opacity",.004]]) record(L[name], out[name], tol);
+  eye.x = spot[0]; eye.y = spot[1];
+  for (const [name, tol] of [["x",.5], ["y",.5], ["rot",.3], ["sx",.004], ["sy",.004], ["skx",.3], ["opacity",.004], ["z",1], ["rx",.3], ["ry",.3], ["pvx",.5], ["pvy",.5]]) record(L[name], out[name], tol);
   L.scale = prop(1); L.sky = prop(0);
 }
 // The group's look is handed to each layer; its timing is shifted to the layer's own start.
@@ -645,12 +656,13 @@ function inherit(L, G){
 }
 // Puts the layers back looking and moving as the group showed them.
 function ungroup(G){
-  if (["z","rx","ry"].some(n => G[n].v || G[n].k.length)) return status("Reset the group's 3D settings before ungrouping.");
   if (G.mask !== "none" || G.children.some(c => c.mask !== "none")) return status("Turn the mask off before ungrouping.");
   const still = Object.keys(TRANSFORM).every(n => !G[n].k.length && (n === "x" || n === "y" || G[n].v === TRANSFORM[n][3]))
-    && !G.flipX && !G.flipY && !G.fx.some(f => MOVEMENT.includes(f.type));
+    && !G.flipX && !G.flipY && G.children.every(c => !c.z.v && !c.z.k.length) && !G.fx.some(f => MOVEMENT.includes(f.type));
   const back = [], length = G.end - G.start;
-  for (const L of G.children) {
+  // layers placed at different depths were drawn furthest first
+  const order = G.children.some(c => c.mask !== "none") ? G.children : G.children.map(c => [c, value(c.z, -c.start)]).sort((a, b) => b[1] - a[1]).map(x => x[0]);
+  for (const L of order) {
     const end = Math.min(length, L.end);
     if (end - Math.max(0, L.start) < .05) continue;
     if (L.start < 0) trim(L, -L.start);
@@ -883,6 +895,8 @@ function pointsView(parent, L){
 
 // Removes the first `cut` seconds of a layer and keeps its animation in step.
 function trim(L, cut){
+  // worked out before the speed keyframes move
+  const from = L.type === "video" ? sourceAt(L, cut) : 0;
   for (const c of L.children || []) { c.start = +(c.start - cut).toFixed(2); c.end = +(c.end - cut).toFixed(2); }
   for (const p of animatable(L)) if (p.k.length) {
     const at = value(p, cut), before = p.k.filter(k => k.t <= cut).pop() || p.k[0];
@@ -893,7 +907,7 @@ function trim(L, cut){
     L.morph = [{t:0, p:at}, ...L.morph.filter(k => k.t > cut).map(k => ({t:+(k.t - cut).toFixed(2), p:k.p}))];
     L.path = at;
   }
-  if (L.type === "video") L.trimIn = +clamp(L.trimIn + cut * L.speed, 0, 3600).toFixed(3);
+  if (L.type === "video") L.trimIn = +clamp(from, 0, 3600).toFixed(3);
   L.start = +(L.start + cut).toFixed(2);
 }
 function split(L){
@@ -1304,15 +1318,28 @@ function pickColor(e){
 
 function setSpeed(L, v){
   // the same part of the video stays in the clip, so a faster clip is shorter
-  const source = (L.end - L.start) * L.speed;
+  const source = sourceAt(L, L.end - L.start) - L.trimIn;
+  L.ramp = prop(1);
   L.speed = clamp(+v.toFixed(2), .1, 4);
   L.end = +clamp(L.start + source / L.speed, L.start + .1, P.duration).toFixed(2);
 }
 const SPEEDS = [.25, .5, 1, 1.5, 2, 4];
+// speed at points along the clip
+const RAMPS = {"Speed up":[[0,.5],[1,2]], "Slow down":[[0,2],[1,.5]], "Slow middle":[[0,1.8],[.35,.4],[.65,.4],[1,1.8]], "Fast middle":[[0,.6],[.35,2.5],[.65,2.5],[1,.6]]};
+function speedCurve(L, points){
+  L.ramp = prop(1);
+  for (const [at, v] of points || []) addKey(L.ramp, at * (L.end - L.start), v);
+}
 const panels = {
   "Video"(el, L){
-    el.append(h("div", {className:"pick"}, h("small", {textContent:"Speed"}), ...SPEEDS.map(v => button(v + "×", act(() => setSpeed(L, v)), {className:L.speed === v ? "on" : ""}))));
-    slider(el, "Speed", L.speed, .1, 4, v => setSpeed(L, v));
+    el.append(h("div", {className:"pick"}, h("small", {textContent:"Speed"}), ...SPEEDS.map(v => button(v + "×", act(() => setSpeed(L, v)), {className:!L.ramp.k.length && L.speed === v ? "on" : ""}))));
+    el.append(h("div", {className:"pick"}, h("small", {textContent:"Speed curve"}), button("Off", act(() => speedCurve(L)), {className:L.ramp.k.length ? "" : "on"}),
+      ...Object.entries(RAMPS).map(([name, points]) => button(name, act(() => speedCurve(L, points))))));
+    if (L.ramp.k.length) animated(el, L, "Speed now", L.ramp, .1, 4, 1);
+    else {
+      slider(el, "Speed", L.speed, .1, 4, v => setSpeed(L, v));
+      el.append(button("◆ Speed keyframe", act(() => addKey(L.ramp, local(L), L.speed)), {className:"addfx"}));
+    }
     slider(el, "Volume", Math.round(L.vol * 100), 0, 100, v => L.vol = v / 100);
     slider(el, "Start in video", L.trimIn, 0, Math.max(.1, Math.min(600, L.srcLen)), v => L.trimIn = v);
     el.append(h("small", {textContent:`The video is ${L.srcLen.toFixed(1)} s long.`}));
@@ -1455,7 +1482,7 @@ function effectThumb(type){
 }
 function effectBrowser(L){
   pause();
-  const list = Object.entries(EFFECTS).filter(([type, d]) => L.type === "camera" ? MOVEMENT.includes(type) : !d.only || d.only === L.type && !ELEMENTS[L.shape]);
+  const list = Object.entries(EFFECTS).filter(([type, d]) => L.type === "camera" ? MOVEMENT.includes(type) : !d.only || [].concat(d.only).includes(L.type) && !ELEMENTS[L.shape]);
   let category = "";
   const results = h("div"), search = h("input", {type:"search", placeholder:"Search effects", className:"search", oninput:() => show_()});
   const close = () => { $("sheet").classList.remove("full"); closeSheet(); };
@@ -1674,26 +1701,98 @@ $("imageInput").onchange = async e => {
     add("image", {name:"Photo", asset:id, w:Math.round(w * fit), h:Math.round(hh * fit)});
   } catch (err) { status("Could not read that image."); }
 };
-const MAX_VIDEO = 30 * 1024 * 1024;
+const MAX_VIDEO = 30 * 1024 * 1024, VIDEO_TYPES = /^data:video\/(mp4|webm|quicktime|3gpp);base64,/;
+function loadVideo(url){
+  const v = document.createElement("video");
+  v.preload = "auto"; v.muted = true; v.playsInline = true;
+  return new Promise((ok, no) => {
+    v.onloadeddata = () => v.videoWidth ? ok(v) : no(new Error("no picture"));
+    v.onerror = () => no(new Error("cannot play"));
+    v.src = url;
+  });
+}
+async function addVideo(blob, type, seconds){
+  let url = await readFile(blob, "readAsDataURL");
+  // some phones give no type for a video file
+  if (!VIDEO_TYPES.test(url)) url = `data:video/${type};base64,` + url.slice(url.indexOf(",") + 1);
+  let probe;
+  try { probe = await loadVideo(blobUrl(url)); } catch (err) { return status("This phone cannot play that video."); }
+  const length = Number.isFinite(probe.duration) ? probe.duration : seconds;
+  if (!length) return status("This phone cannot play that video.");
+  const id = uid(); assets[id] = url;
+  const [W, H] = stageSize(P), k = Math.min(W / probe.videoWidth, H / probe.videoHeight), start = +clamp(T, 0, P.duration - .5).toFixed(2);
+  add("video", {name:"Video", asset:id, w:Math.round(probe.videoWidth * k), h:Math.round(probe.videoHeight * k), srcLen:+length.toFixed(2),
+    end:+Math.min(P.duration, start + length).toFixed(2)});
+  status(length > P.duration - start + .1 ? "Video added. Make the project longer in settings to see all of it." : "Video added.");
+}
+// A big video is recorded again, smaller, on the phone. This takes as long as the part being kept.
+async function shrinkVideo(source, from, seconds, note, stopped){
+  const scale = Math.min(1, 1280 / Math.max(source.videoWidth, source.videoHeight));
+  const c = document.createElement("canvas");
+  c.width = Math.round(source.videoWidth * scale / 2) * 2; c.height = Math.round(source.videoHeight * scale / 2) * 2;
+  const g = c.getContext("2d"), stream = c.captureStream(30), ctx = new AudioContext();
+  try {
+    await ctx.resume();
+    // the sound goes to the recording only, not to the speaker
+    const out = ctx.createMediaStreamDestination();
+    source.muted = false; ctx.createMediaElementSource(source).connect(out);
+    out.stream.getAudioTracks().forEach(t => stream.addTrack(t));
+    const type = ["video/mp4;codecs=avc1.42E01F,mp4a.40.2", "video/mp4", "video/webm;codecs=vp8,opus", "video/webm"].find(t => MediaRecorder.isTypeSupported(t));
+    const bits = Math.round(Math.min(3e6, MAX_VIDEO * 8 * .7 / seconds));
+    const rec = new MediaRecorder(stream, {mimeType:type, videoBitsPerSecond:bits, audioBitsPerSecond:96000}), chunks = [];
+    rec.ondataavailable = e => chunks.push(e.data);
+    const done = new Promise(ok => rec.onstop = ok);
+    if (from > 0) await new Promise(ok => { source.onseeked = ok; source.currentTime = from; });
+    g.drawImage(source, 0, 0, c.width, c.height);
+    await source.play(); rec.start(500);
+    await new Promise(ok => {
+      const step = () => {
+        g.drawImage(source, 0, 0, c.width, c.height);
+        const t = source.currentTime - from;
+        note(Math.min(100, Math.round(t / seconds * 100)));
+        if (t >= seconds || source.ended || stopped()) return ok();
+        requestAnimationFrame(step);
+      };
+      step();
+    });
+    const kept = Math.min(seconds, source.currentTime - from);
+    source.pause(); rec.stop(); await done;
+    const kind = type.split(";")[0];
+    return {blob:new Blob(chunks, {type:kind}), kind:kind.split("/")[1], seconds:kept};
+  } finally { ctx.close(); }
+}
+function bigVideo(source){
+  const total = source.duration, most = Math.min(120, total);
+  let from = 0, busy = false, cancelled = false;
+  const note = h("small", {textContent:`It is ${Math.round(total)} s long. Up to ${Math.round(most)} s from your start point will be kept. Keep the app open while it is prepared.`});
+  const form = h("div", {}, h("h3", {textContent:"Large video"}), note);
+  if (total > most) field(form, "Start at second", h("input", {type:"number", min:0, max:Math.floor(total - 1), value:0, oninput:e => from = clamp(+e.target.value || 0, 0, total - 1)}));
+  const go = button("Prepare video", async () => {
+    if (busy) return;
+    busy = true; go.disabled = true;
+    const gone = () => cancelled || $("shade").hidden || screen !== "editor";
+    try {
+      const made = await shrinkVideo(source, from, Math.min(most, total - from), p => note.textContent = `Preparing video… ${p}%`, gone);
+      if (gone()) return;
+      closeSheet();
+      if (made.blob.size > MAX_VIDEO) return status("The video is still too large. Choose a later start point.");
+      await addVideo(made.blob, made.kind, made.seconds);
+    } catch (err) { closeSheet(); status("This phone could not make the video smaller."); }
+  }, {className:"big"});
+  form.append(go, button("Cancel", () => { cancelled = true; closeSheet(); }, {className:"big"}));
+  sheet(form);
+}
 $("videoInput").onchange = async e => {
   const f = e.target.files[0]; e.target.value = "";
   if (!f || screen !== "editor") return;
-  if (f.size > MAX_VIDEO) return status("Video file is larger than 30 MB.");
-  let url = await readFile(f, "readAsDataURL");
-  // some phones give no type for a video file
+  pause();
   const kind = /\.webm$/i.test(f.name) ? "webm" : "mp4";
-  if (!/^data:video\/(mp4|webm|quicktime|3gpp);base64,/.test(url)) url = `data:video/${kind};base64,` + url.slice(url.indexOf(",") + 1);
-  const probe = document.createElement("video");
-  probe.preload = "auto"; probe.muted = true;
-  try {
-    await new Promise((ok, no) => { probe.onloadeddata = ok; probe.onerror = no; probe.src = blobUrl(url); });
-    if (!probe.videoWidth || !Number.isFinite(probe.duration)) throw new Error("no picture");
-  } catch (err) { return status("This phone cannot play that video."); }
-  const id = uid(); assets[id] = url;
-  const [W, H] = stageSize(P), k = Math.min(W / probe.videoWidth, H / probe.videoHeight), start = +clamp(T, 0, P.duration - .5).toFixed(2);
-  add("video", {name:"Video", asset:id, w:Math.round(probe.videoWidth * k), h:Math.round(probe.videoHeight * k), srcLen:+probe.duration.toFixed(2),
-    end:+Math.min(P.duration, start + probe.duration).toFixed(2)});
-  status(probe.duration > P.duration - start + .1 ? "Video added. Make the project longer in settings to see all of it." : "Video added.");
+  if (f.size <= MAX_VIDEO) return addVideo(f, kind);
+  if (!window.MediaRecorder) return status("Video file is larger than 30 MB.");
+  let source;
+  try { source = await loadVideo(URL.createObjectURL(f)); } catch (err) { return status("This phone cannot play that video."); }
+  if (!Number.isFinite(source.duration)) return status("This phone cannot read the length of that video.");
+  bigVideo(source);
 };
 $("musicInput").onchange = async e => {
   const f = e.target.files[0]; e.target.value = "";
@@ -1748,7 +1847,7 @@ function videoClips(list, offset, from, to){
     const s = offset + L.start, a = Math.max(from, s), b = Math.min(to, offset + L.end);
     if (b - a < .05) return [];
     if (L.type === "group") return videoClips(L.children, s, a, b);
-    return L.type === "video" && L.vol > 0 ? [{L, from:a, to:b, skip:L.trimIn + (a - s) * L.speed}] : [];
+    return L.type === "video" && L.vol > 0 ? [{L, from:a, to:b, skip:sourceAt(L, a - s), lead:a - s}] : [];
   });
 }
 async function exportVideo(){
@@ -1783,9 +1882,13 @@ async function exportVideo(){
       for (const c of clips) {
         let buffer;
         try { buffer = await decode(assets[c.L.asset]); } catch (e) { continue; } // a video without sound
-        const [src, gain] = source(buffer, c.L.speed);
+        const [src, gain] = source(buffer, speedAt(c.L, c.lead));
         gain.value = c.L.vol;
-        if (c.skip < buffer.duration) sounds.push(at => src.start(at + c.from, c.skip, (c.to - c.from) * c.L.speed));
+        const length = c.to - c.from, used = sourceAt(c.L, c.lead + length) - c.skip;
+        if (c.skip < buffer.duration) sounds.push(at => {
+          if (c.L.ramp.k.length) src.playbackRate.setValueCurveAtTime(Float32Array.from({length:241}, (_, i) => speedAt(c.L, c.lead + length * i / 240)), at + c.from, length);
+          src.start(at + c.from, c.skip, used);
+        });
       }
       out.stream.getAudioTracks().forEach(t => stream.addTrack(t));
     }

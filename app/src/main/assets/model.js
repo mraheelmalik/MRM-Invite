@@ -15,7 +15,8 @@ const MASKS = ["none","clip","cut"];
 const PARTICLES = ["none","petals","confetti","snow"];
 const TRANSFORM = {x:["Position X",-2000,2000,0], y:["Position Y",-2000,2000,0], scale:["Scale",0,6,1], rot:["Rotation",-720,720,0], opacity:["Opacity",0,1,1],
   sx:["Width",-50,50,1], sy:["Height",-50,50,1], skx:["X Skew",-80,80,0], sky:["Y Skew",-80,80,0],
-  z:["Depth",-900,3000,0], rx:["Rotate X",-720,720,0], ry:["Rotate Y",-720,720,0]};
+  z:["Depth",-900,3000,0], rx:["Rotate X",-720,720,0], ry:["Rotate Y",-720,720,0],
+  pvx:["Pivot X",-5000,5000,0], pvy:["Pivot Y",-5000,5000,0]};
 const EFFECTS = {
   blur:{cat:"Blur",name:"Gaussian Blur",p:{radius:[0,40,8]}},
   glow:{cat:"Light",name:"Glow",p:{size:[0,60,20]}},
@@ -25,7 +26,7 @@ const EFFECTS = {
   hue:{cat:"Color",name:"Hue Shift",p:{degrees:[-180,180,90]}},
   gray:{cat:"Color",name:"Black & White",p:{amount:[0,1,1]}},
   invert:{cat:"Color",name:"Invert",p:{amount:[0,1,1]}},
-  chroma:{cat:"Color",name:"Chroma Key",only:"image",p:{tolerance:[0,255,90]}},
+  chroma:{cat:"Color",name:"Chroma Key",only:["image","video"],p:{tolerance:[0,255,90]}},
   shake:{cat:"Move",name:"Shake",p:{amount:[0,80,14],speed:[1,30,12]}},
   swing:{cat:"Move",name:"Swing",p:{angle:[0,90,15],speed:[0,10,1.5]}},
   pulse:{cat:"Move",name:"Pulse",p:{amount:[0,1,.12],speed:[0,10,1.5]}},
@@ -130,6 +131,7 @@ function newLayer(type, extra = {}){
     shadow:12, shadowOn:false, shadowColor:"#000000", shadowAlpha:.8, shx:0, shy:6, flipX:false, flipY:false, blend:"source-over", fx:[]};
   for (const k in TRANSFORM) L[k] = prop(TRANSFORM[k][3]);
   L.colorKeys = prop("#ffffff");
+  L.ramp = prop(1);
   return Object.assign(L, extra);
 }
 function newEffect(type){
@@ -237,6 +239,7 @@ function sanitize(s, rawAssets){
     // older files stored only an angle for the gradient
     const angle = num(l.angle, 0, 360, 90) * Math.PI / 180, dx = +(Math.cos(angle) / 2).toFixed(3), dy = +(Math.sin(angle) / 2).toFixed(3);
     Object.assign(L, {gx1:num(l.gx1, -1.5, 1.5, -dx), gy1:num(l.gy1, -1.5, 1.5, -dy), gx2:num(l.gx2, -1.5, 1.5, dx), gy2:num(l.gy2, -1.5, 1.5, dy)});
+    L.ramp = keys(l.ramp, .1, 4, 1);
     L.colorKeys = {v:"#ffffff", k:(Array.isArray(l.colorKeys?.k) ? l.colorKeys.k : []).slice(0, 200)
       .filter(k => k && Number.isFinite(+k.t) && /^#[0-9a-f]{6}$/i.test(k.v))
       .map(k => ({t:clamp(+k.t, 0, 60), v:k.v, h:bool(k.h), b:[0,1,2,3].map(i => num(k.b?.[i], i % 2 ? -1 : 0, i % 2 ? 2 : 1, i < 2 ? 0 : 1)), ...easeExtras(k)}))
@@ -275,6 +278,17 @@ function pathAt(L, t){
     return a.p.map((c, n) => ({c:c.c, p:c.p.map(([x, y, s], j) => [x + (b.p[n].p[j][0] - x) * u, y + (b.p[n].p[j][1] - y) * u, s])}));
   }
   return k.at(-1).p;
+}
+// A video's speed can change along the clip. These count from the start of the clip.
+const speedAt = (L, t) => L.ramp.k.length ? clamp(value(L.ramp, t), .1, 4) : L.speed;
+// Where in the video the clip is at a time: the speed added up so far.
+function sourceAt(L, t){
+  if (!L.ramp.k.length) return L.trimIn + t * L.speed;
+  if (t <= 0) return L.trimIn + t * speedAt(L, 0);
+  const n = Math.ceil(t * 60), step = t / n;
+  let sum = 0;
+  for (let i = 0; i < n; i++) sum += speedAt(L, (i + .5) * step);
+  return L.trimIn + sum * step;
 }
 // Extra gradient colours between the two ends.
 function cleanMids(src){
@@ -331,12 +345,13 @@ function toTmrm(p, assets){
   const root = doc.documentElement; root.setAttribute("version", "1");
   const {layers, ...settings} = p, pe = el(root, "project", settings);
   const write = (parent, L) => {
-    const {text, fx, colorKeys, children, path, mids, morph, ...plain} = L;
+    const {text, fx, colorKeys, ramp, children, path, mids, morph, ...plain} = L;
     for (const n in TRANSFORM) delete plain[n];
     const le = el(parent, "layer", {...plain, mids:JSON.stringify(mids), ...(path && {path:JSON.stringify(path), morph:JSON.stringify(morph)})});
     el(le, "text").textContent = clean(text);
     for (const n in TRANSFORM) prop_(le, n, L[n]);
     prop_(le, "colorKeys", L.colorKeys);
+    prop_(le, "ramp", ramp);
     for (const f of fx) { const fe = el(le, "effect", {type:f.type, color:f.color}); for (const [n, pr] of Object.entries(f.p)) prop_(fe, n, pr); }
     for (const child of children || []) write(le, child);
   };
