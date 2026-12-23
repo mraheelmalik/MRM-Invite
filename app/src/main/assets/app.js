@@ -34,7 +34,9 @@ const ICONS = {
   edit:"M4 20l4-1L19 8l-3-3L5 16zM14 7l3 3", fill:"M5 11l7-7 7 7-7 7zM5 11h14M20 16c2 3 2 4 0 4s-2-1 0-4",
   border:"M4 4h16v16H4zM8 8h8v8H8z", blend:"M12 3l9 5-9 5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5", move:"M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3",
   star:"M12 3l2.7 5.8 6.3.7-4.7 4.3 1.3 6.2L12 16.8 6.4 20l1.3-6.2L3 9.5l6.3-.7z", fx:"M12 3v6M12 15v6M3 12h6M15 12h6M6 6l4 4M14 14l4 4M6 18l4-4M14 10l4-4",
-  up:"M12 19V5M6 11l6-6 6 6", shapes:"M7 3a4 4 0 100 8 4 4 0 000-8zM17 3l4 8h-8zM3 14h8v7H3zM17 14l4 3.5-4 3.5-4-3.5z",
+  up:"M12 19V5M6 11l6-6 6 6", noFill:"M12 3a9 9 0 100 18 9 9 0 000-18zM6 18L18 6", gradient:"M4 6h16v12H4zM8 6v12M11 6v12M15 6v12", mediaFill:"M4 5h16v14H4zM12 8l1.3 2.7 3 .4-2.2 2 .6 3L12 14.700l-2.700 1.400.600-3-2.200-2 3-.400z",
+  linear:"M4 6h16v12H4zM4 10h16M4 13h16M4 15.500h16", radial:"M4 6h16v12H4zM12 9a3 3 0 100 6 3 3 0 000-6z", sweep:"M4 6h16v12H4zM12 12h8M12 12l-6 6",
+  dropper:"M4 20l1-4 9-9 3 3-9 9zM13 5l6 6M16 8l2-4a2 2 0 013 3l-4 2", picker:"M4 5h16v14H4zM16 9v.01", palette:"M12 3a9 9 0 100 18c2 0 1-2 2-3s7 1 7-6a9 9 0 00-9-9zM8 9v.01M12 7v.01M16 9v.01M7 14v.01", shapes:"M7 3a4 4 0 100 8 4 4 0 000-8zM17 3l4 8h-8zM3 14h8v7H3zM17 14l4 3.5-4 3.5-4-3.5z",
   media:"M3 5h18v14H3zM3 17l6-6 5 5 3-3 4 4M15 9v.01", audio:"M9 18V5l11-2v12M9 18a3 3 0 11-6 0 3 3 0 016 0zM20 15a3 3 0 11-6 0 3 3 0 016 0z",
   template:"M3 4h18v16H3zM3 10h18M10 10v10", text:"M3 19l6-14 6 14M5.5 14h7M16 19v-5a3 3 0 016 0v5M16 17h6", pen:"M3 17c4-9 7-12 9-10s-3 8 0 9 5-7 9-9M3 21h18",
   frame:"M4 3h16v18H4zM8 7h8v10H8z", badge:"M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6z", ribbon:"M3 7h18l-3 4 3 4H3l3-4z", divider:"M2 12h6M16 12h6M12 8l4 4-4 4-4-4z",
@@ -180,7 +182,7 @@ function draw(){
   if (screen === "home") return;
   const view = screen === "viewer";
   render(view ? $("viewCard") : card, P, assets, T, view || playing || recording ? null : layer());
-  if (!view) positions();
+  if (!view) { if (!playing && !recording) drawHandles(); positions(); }
 }
 redraw = draw;
 function setTime(t){ T = clamp(t, 0, P.duration); draw(); }
@@ -231,7 +233,7 @@ function timeline(){
     const clip = h("div", {className:"clip" + (L.id === sel ? " sel" : "")},
       h("span", {dir:"auto", textContent:L.type === "text" ? L.text : L.name}), h("i", {className:"l"}), h("i", {className:"r"}));
     clip.dataset.id = L.id;
-    const all = [...Object.keys(TRANSFORM).map(n => L[n]), ...L.fx.flatMap(f => Object.values(f.p))];
+    const all = [...Object.keys(TRANSFORM).map(n => L[n]), L.colorKeys, ...L.fx.flatMap(f => Object.values(f.p))];
     for (const t of new Set(all.flatMap(p => p.k.map(k => k.t)))) {
       const m = h("div", {className:"kf"}); m.style.left = t * pps + "px"; clip.append(m);
     }
@@ -288,12 +290,12 @@ $("timeline").onpointerup = $("timeline").onpointercancel = e => {
 
 /* ---------- selection and dock ---------- */
 function select(id){
-  sel = id; dock = ""; active = ""; curveOpen = false; fxIndex = 0;
+  sel = id; dock = ""; picking = false; active = ""; curveOpen = false; fxIndex = 0;
   const L = layer();
   if (L && (T < L.start || T > L.end)) T = L.start + Math.min(1, (L.end - L.start) / 2);
   refresh();
 }
-function open_(name){ dock = name; active = ""; curveOpen = false; renderDock(); }
+function open_(name){ picking = false; dock = name; active = ""; curveOpen = false; renderDock(); }
 function buttons(){
   $("undo").disabled = !undoStack.length; $("redo").disabled = !redoStack.length; $("copy").disabled = !layer();
 }
@@ -354,6 +356,17 @@ function layerTools(parent, L){
 }
 function sideBar(side, body, L){
   side.append(iconButton("back", "Close panel", () => open_("")));
+  if (dock === "Color & Fill") {
+    const solid = L.fill === "solid" && (L.type !== "image" || L.tinted), p = L.colorKeys, t = local(L), k = keyAt(p, t);
+    side.append(
+      iconButton("key", "Keyframe", act(() => {
+        if (k) { L.color = k.v; p.k.splice(p.k.indexOf(k), 1); }
+        else addKey(p, t, colorAt(L, L.start + t));
+      }), {className:k ? "on" : "", disabled:!solid}),
+      iconButton("curve", "Curve", () => { curveOpen = !curveOpen; renderDock(); }, {className:curveOpen ? "on" : "", disabled:!solid || p.k.length < 2}));
+    if (curveOpen && solid && p.k.length > 1) { const holder = h("div"); body.prepend(holder); curveEditor(holder, p, t); }
+    return;
+  }
   if (!props.length) return;
   const now = props.find(c => c.id === active) || props[0];
   active = now.id;
@@ -372,7 +385,7 @@ function sideBar(side, body, L){
 
 // Removes the first `cut` seconds of a layer and keeps its animation in step.
 function trim(L, cut){
-  const all = [...Object.keys(TRANSFORM).map(n => L[n]), ...L.fx.flatMap(f => Object.values(f.p))];
+  const all = [...Object.keys(TRANSFORM).map(n => L[n]), L.colorKeys, ...L.fx.flatMap(f => Object.values(f.p))];
   for (const p of all) if (p.k.length) {
     const at = value(p, cut), before = p.k.filter(k => k.t <= cut).pop() || p.k[0];
     p.k = [{t:0, v:at, h:before.h, b:[...before.b]}, ...p.k.filter(k => k.t > cut).map(k => ({...k, t:+(k.t - cut).toFixed(2)}))];
@@ -458,6 +471,112 @@ function curveEditor(parent, p, t){
 }
 const chips = (parent, list) => parent.append(h("div", {className:"chips"}, ...list));
 
+/* ---------- colour ---------- */
+const SWATCHES = ["#ff4242","#f7b23f","#fdea5f","#1ed91e","#14e3e3","#3b48f5","#de3fd8","#ffffff","#bfbfbf","#878787","#424242","#000000","#5ab7da","#94ca98","#220a22","#0000ff","#00ff00","#f2c76e"];
+const PALETTES = {"Royal wedding":["#2a0f1d","#6e2440","#f2c76e","#fff6ea","#c2367a"], "Mehndi":["#0d3b2e","#8a6a00","#ffe08a","#e8590c","#5c940d"],
+  "Birthday":["#10204f","#4b2a8c","#ffd23f","#ff5c8a","#3ee0c5"], "Eid":["#06283d","#0b6e4f","#d4af37","#f8f1de","#47b5ff"], "Soft pastel":["#ffd6e0","#c7ceea","#b5ead7","#ffdac1","#e2f0cb"]};
+let picking = false;
+const saved = (() => { try { return JSON.parse(localStorage.getItem("mrm.swatches") || "[]").filter(c => /^#[0-9a-f]{6}$/i.test(c)).slice(0, 10); } catch (e) { return []; } })();
+// An animated colour records a keyframe at the playhead instead of changing everywhere.
+function setColor(L, c){
+  c = c.toLowerCase();
+  if (L.colorKeys.k.length) addKey(L.colorKeys, local(L), c); else L.color = c;
+}
+const applyColor = c => { const L = layer(); if (L) act(() => setColor(L, c))(); };
+
+function solidPicker(el, L){
+  const now = colorAt(L, L.start + local(L));
+  const bright = [1, 3, 5].reduce((sum, i, n) => sum + parseInt(now.slice(i, i + 2), 16) * [.3, .6, .1][n], 0) > 140;
+  const head = h("div", {className:"hex"},
+    button(`${now.toUpperCase()} (${Math.round(L.alpha * 100)}%)`, () => colorSheet("Color", now, v => setColor(L, v))),
+    iconButton("plus", "Save this color", () => {
+      if (!saved.includes(now)) { saved.unshift(now); saved.length = Math.min(saved.length, 10); try { localStorage.setItem("mrm.swatches", JSON.stringify(saved)); } catch (e) {} }
+      renderDock();
+    }));
+  head.style.background = now; head.style.color = bright ? "#111" : "#fff";
+  const grid = h("div", {className:"swatches"}, ...[...SWATCHES, ...saved].map(c => {
+    const b = button("", () => applyColor(c), {title:c}); b.style.background = c; return b;
+  }));
+  const tools = h("div", {className:"colorTools"},
+    iconButton("dropper", "Pick from preview", () => { picking = !picking; status(picking ? "Tap a color on the preview." : ""); renderDock(); }, {className:picking ? "on" : ""}),
+    iconButton("picker", "Custom color", () => colorSheet("Color", now, v => setColor(L, v))),
+    iconButton("palette", "Palettes", paletteSheet));
+  el.append(h("div", {className:"solid"}, h("div", {className:"swatchBox"}, head, grid), tools));
+  const t = local(L);
+  if (L.colorKeys.k.length) el.append(h("small", {textContent:`Color is animated · ${L.colorKeys.k.length} keyframes${keyAt(L.colorKeys, t) ? " · on a keyframe" : ""}`}));
+}
+function paletteSheet(){
+  const box_ = h("div", {}, h("h3", {textContent:"Palettes"}));
+  for (const [name, list] of Object.entries(PALETTES)) box_.append(h("p", {textContent:name}), h("div", {className:"chips"}, ...list.map(c => {
+    const b = button("", () => { closeSheet(); applyColor(c); }, {title:c}); b.style.cssText = `background:${c};width:44px;height:44px;border:1px solid #0003`; return b;
+  })));
+  sheet(box_);
+}
+function hsvToHex(hh, s, v){
+  return "#" + [5, 3, 1].map(n => { const k = (n + hh / 60) % 6; return Math.round(255 * (v - v * s * clamp(Math.min(k, 4 - k), 0, 1))).toString(16).padStart(2, "0"); }).join("");
+}
+function hexToHsv(hex){
+  const [r, g_, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255), v = Math.max(r, g_, b), d = v - Math.min(r, g_, b);
+  const hh = !d ? 0 : v === r ? ((g_ - b) / d + 6) % 6 : v === g_ ? (b - r) / d + 2 : (r - g_) / d + 4;
+  return [hh * 60, v ? d / v : 0, v];
+}
+// Hue, saturation, brightness, opacity and a hex box.
+function colorSheet(title, start, set){
+  const L = layer(); if (!L) return;
+  pause();
+  let [hh, s, v] = hexToHsv(start);
+  const preview = h("div", {className:"bigSwatch"}), hex = h("input", {maxLength:7, value:start});
+  const update = c => { set(c); preview.style.background = c; hex.value = c.toUpperCase(); draw(); };
+  const range = (label, max, val, fn, parent) => field(parent, label, h("input", {type:"range", min:0, max, step:1, value:val, oninput:e => fn(+e.target.value), onchange:commit}));
+  const form = h("div", {}, h("h3", {textContent:title}), preview);
+  preview.style.background = start;
+  range("Hue", 360, hh, x => { hh = x; update(hsvToHex(hh, s, v)); }, form);
+  range("Saturation", 100, s * 100, x => { s = x / 100; update(hsvToHex(hh, s, v)); }, form);
+  range("Brightness", 100, v * 100, x => { v = x / 100; update(hsvToHex(hh, s, v)); }, form);
+  range("Opacity", 100, L.alpha * 100, x => { L.alpha = x / 100; draw(); }, form);
+  hex.onchange = () => { const c = "#" + hex.value.replace("#", ""); if (/^#[0-9a-f]{6}$/i.test(c)) { [hh, s, v] = hexToHsv(c); update(c.toLowerCase()); commit(); } else hex.value = start; };
+  field(form, "Hex", hex);
+  form.append(button("Done", () => { closeSheet(); commit(); refresh(); }, {className:"big"}));
+  sheet(form);
+}
+$("fillInput").onchange = async e => {
+  const f = e.target.files[0]; e.target.value = "";
+  if (!f || !layer()) return;
+  try { const {id} = await importImage(f); act(() => { layer().media = id; layer().fill = "media"; })(); }
+  catch (err) { status("Could not read that image."); }
+};
+
+/* ---------- gradient handles on the preview ---------- */
+const gradientShown = () => { const L = layer(); return L && dock === "Color & Fill" && L.fill === "gradient" && (L.type !== "image" || L.tinted) ? L : null; };
+function handlePoints(L){
+  const m = pose(L, T), [w, hh] = box(L), a = m.r * Math.PI / 180;
+  return [["gx1","gy1"], ["gx2","gy2"]].map(([kx, ky]) => {
+    const x = L[kx] * w * m.s * m.sx, y = L[ky] * hh * m.s * m.sy;
+    return [m.x + x * Math.cos(a) - y * Math.sin(a), m.y + x * Math.sin(a) + y * Math.cos(a)];
+  });
+}
+function moveHandle(L, n, [px, py]){
+  const m = pose(L, T), [w, hh] = box(L), a = -m.r * Math.PI / 180, dx = px - m.x, dy = py - m.y;
+  L["gx" + n] = +clamp((dx * Math.cos(a) - dy * Math.sin(a)) / (w * m.s * m.sx || 1), -1.5, 1.5).toFixed(3);
+  L["gy" + n] = +clamp((dx * Math.sin(a) + dy * Math.cos(a)) / (hh * m.s * m.sy || 1), -1.5, 1.5).toFixed(3);
+}
+function drawHandles(){
+  const L = gradientShown(); if (!L) return;
+  const g = card.getContext("2d"), k = P.res / 720, [a, b] = handlePoints(L);
+  g.save(); g.setTransform(k, 0, 0, k, card.width / 2, card.height / 2);
+  g.strokeStyle = "#ffffff"; g.lineWidth = 4; g.shadowColor = "#000"; g.shadowBlur = 6;
+  g.beginPath(); g.moveTo(...a); g.lineTo(...b); g.stroke();
+  [[a, L.color], [b, L.color2]].forEach(([p, c]) => { g.fillStyle = c; g.beginPath(); g.arc(p[0], p[1], 18, 0, Math.PI * 2); g.fill(); g.stroke(); });
+  g.restore();
+}
+function pickColor(e){
+  const c = document.createElement("canvas"); render(c, P, assets, T);
+  const r = card.getBoundingClientRect(), x = clamp((e.clientX - r.left) / r.width * c.width, 0, c.width - 1), y = clamp((e.clientY - r.top) / r.height * c.height, 0, c.height - 1);
+  const d = c.getContext("2d").getImageData(x, y, 1, 1).data;
+  picking = false;
+  applyColor("#" + [d[0], d[1], d[2]].map(n => n.toString(16).padStart(2, "0")).join(""));
+}
+
 const panels = {
   "Edit"(el, L){
     if (L.type === "text") {
@@ -473,13 +592,32 @@ const panels = {
     }
   },
   "Color & Fill"(el, L){
-    if (L.type === "image") { el.append(h("p", {textContent:"Use Effects → Color to adjust a photo."})); return; }
-    chips(el, FILLS.filter(f => f !== "none" || !ELEMENTS[L.shape]).map(f => button(f, act(() => L.fill = f), {className:L.fill === f ? "on" : ""})));
-    colorField(el, "Color", L.color, v => L.color = v);
-    if (L.fill === "gradient") { colorField(el, "Color 2", L.color2, v => L.color2 = v); slider(el, "Angle", L.angle, 0, 360, v => L.angle = v); }
-    chips(el, ["#ffffff","#000000","#f2c76e","#ff5c8a","#d4f53c","#31f5ad","#3db6f2","#7b52c9"].map(c => {
-      const b = button("", act(() => L.color = c), {title:c}); b.style.cssText = `background:${c};width:34px;height:34px;border:1px solid #fff6`; return b;
-    }));
+    const isImage = L.type === "image";
+    const mode = isImage && !L.tinted ? "media" : L.fill;
+    const setMode = m => act(() => {
+      if (isImage) { L.tinted = m !== "media"; L.fill = m === "media" ? "solid" : m; }
+      else L.fill = m;
+      active = ""; curveOpen = false; picking = false;
+    });
+    el.append(h("div", {className:"modes"}, ...[["none","noFill","No fill"], ["solid","fill","Solid color"], ["gradient","gradient","Gradient"], ["media","mediaFill","Media"]]
+      .filter(([m]) => !(m === "none" && ELEMENTS[L.shape]))
+      .map(([m, name, label]) => iconButton(name, label, setMode(m), {className:mode === m ? "on" : ""}))));
+    if (mode === "solid") solidPicker(el, L);
+    if (mode === "gradient") {
+      el.append(h("div", {className:"modes small"}, ...["linear","radial","sweep"].map(t =>
+        iconButton(t, t + " gradient", act(() => L.gtype = t), {className:L.gtype === t ? "on" : ""}))));
+      const stop = (key, label) => {
+        const b = button("", () => colorSheet(label, L[key], v => L[key] = v), {title:label, className:"stop"});
+        b.style.background = L[key]; return b;
+      };
+      const bar = h("div", {className:"gradbar"}); bar.style.background = `linear-gradient(90deg,${L.color},${L.color2})`;
+      el.append(h("div", {className:"stops"}, stop("color", "Start color"), bar, stop("color2", "End color")),
+        h("small", {textContent:"Drag the two round handles on the preview."}));
+    }
+    if (mode === "media") {
+      if (isImage) el.append(h("p", {textContent:"Showing the original picture."}));
+      else el.append(button(L.media ? "Change media" : "Select media", () => $("fillInput").click(), {className:"addfx"}));
+    }
   },
   "Border & Shadow"(el, L){
     if (!ELEMENTS[L.shape]) {
@@ -655,11 +793,22 @@ function setTransform(L, n, v){
 }
 card.onpointerdown = e => {
   pause(); card.setPointerCapture(e.pointerId);
+  if (picking) return pickColor(e);
   const p = point(e);
+  const G = gradientShown();
+  if (G && !pointers.size) {
+    const near = handlePoints(G).map(q => Math.hypot(q[0] - p[0], q[1] - p[1]));
+    const n = near[0] < near[1] ? 0 : 1;
+    if (near[n] < 60) {
+      card.onpointermove = m => { moveHandle(G, n + 1, point(m)); draw(); };
+      card.onpointerup = card.onpointercancel = () => { card.onpointermove = drag_; card.onpointerup = card.onpointercancel = drop_; commit(); };
+      return;
+    }
+  }
   if (!pointers.size) { const L = hit(p); if (L && L.id !== sel) select(L.id); }
   pointers.set(e.pointerId, p); beginGesture();
 };
-card.onpointermove = e => {
+const drag_ = card.onpointermove = e => {
   if (!pointers.has(e.pointerId)) return;
   pointers.set(e.pointerId, point(e));
   if (!gesture) return;
@@ -675,7 +824,7 @@ card.onpointermove = e => {
   }
   draw();
 };
-card.onpointerup = card.onpointercancel = e => {
+const drop_ = card.onpointerup = card.onpointercancel = e => {
   pointers.delete(e.pointerId); beginGesture();
   if (!pointers.size) { commit(); timeline(); renderDock(); }
 };
@@ -684,18 +833,21 @@ card.onpointerup = card.onpointercancel = e => {
 const readFile = (file, how) => new Promise((ok, no) => {
   const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r[how](file);
 });
+async function importImage(f){
+  const url = await readFile(f, "readAsDataURL"), im = new Image();
+  await new Promise((ok, no) => { im.onload = ok; im.onerror = no; im.src = url; });
+  const k = Math.min(1, 1440 / Math.max(im.width, im.height));
+  const c = h("canvas", {width:Math.round(im.width * k), height:Math.round(im.height * k)});
+  c.getContext("2d").drawImage(im, 0, 0, c.width, c.height);
+  const id = uid(); assets[id] = c.toDataURL(f.type === "image/png" ? "image/png" : "image/jpeg", .88);
+  return {id, w:c.width, h:c.height};
+}
 $("imageInput").onchange = async e => {
   const f = e.target.files[0]; e.target.value = "";
   if (!f || screen !== "editor") return;
   try {
-    const url = await readFile(f, "readAsDataURL"), im = new Image();
-    await new Promise((ok, no) => { im.onload = ok; im.onerror = no; im.src = url; });
-    const k = Math.min(1, 1440 / Math.max(im.width, im.height));
-    const c = h("canvas", {width:Math.round(im.width * k), height:Math.round(im.height * k)});
-    c.getContext("2d").drawImage(im, 0, 0, c.width, c.height);
-    const id = uid(); assets[id] = c.toDataURL(f.type === "image/png" ? "image/png" : "image/jpeg", .88);
-    const fit = 500 / Math.max(c.width, c.height);
-    add("image", {name:"Photo", asset:id, w:Math.round(c.width * fit), h:Math.round(c.height * fit)});
+    const {id, w, h:hh} = await importImage(f), fit = 500 / Math.max(w, hh);
+    add("image", {name:"Photo", asset:id, w:Math.round(w * fit), h:Math.round(hh * fit)});
   } catch (err) { status("Could not read that image."); }
 };
 $("musicInput").onchange = async e => {

@@ -43,13 +43,17 @@ function bezier(b, u){
   for (let i = 0; i < 24; i++) { s = (lo + hi) / 2; if (at(x1, x2, s) < u) lo = s; else hi = s; }
   return at(y1, y2, s);
 }
+const mixHex = (a, b, u) => "#" + [1, 3, 5].map(i => {
+  const x = parseInt(a.slice(i, i + 2), 16), y = parseInt(b.slice(i, i + 2), 16);
+  return Math.round(clamp(x + (y - x) * u, 0, 255)).toString(16).padStart(2, "0");
+}).join("");
 function value(p, t){
   const k = p.k;
   if (!k.length) return p.v;
   if (t <= k[0].t) return k[0].v;
   for (let i = 1; i < k.length; i++) if (t <= k[i].t) {
     const a = k[i-1], b = k[i], u = (t - a.t) / (b.t - a.t || 1);
-    return u >= 1 ? b.v : a.h ? a.v : a.v + (b.v - a.v) * bezier(a.b, u);
+    return u >= 1 ? b.v : a.h ? a.v : typeof a.v === "string" ? mixHex(a.v, b.v, bezier(a.b, u)) : a.v + (b.v - a.v) * bezier(a.b, u);
   }
   return k[k.length-1].v;
 }
@@ -63,9 +67,10 @@ function addKey(p, t, v, curve = CURVES.Smooth){
 /* ---------- layers, presets, templates ---------- */
 function newLayer(type, extra = {}){
   const L = {id:uid(), type, name:type, hidden:false, start:0, end:8, text:"Your text", font:"serif", size:64, bold:false, italic:false, align:"center",
-    shape:"square", w:240, h:240, asset:"", fill:"solid", color:"#ffffff", color2:"#f2c76e", angle:90,
+    shape:"square", w:240, h:240, asset:"", fill:"solid", color:"#ffffff", color2:"#f2c76e", alpha:1, gtype:"linear", gx1:0, gy1:-.5, gx2:0, gy2:.5, media:"", tinted:false,
     stroke:0, strokeColor:"#f2c76e", shadow:0, blend:"source-over", fx:[]};
   for (const k in TRANSFORM) L[k] = prop(TRANSFORM[k][3]);
+  L.colorKeys = prop("#ffffff");
   return Object.assign(L, extra);
 }
 function newEffect(type){
@@ -152,11 +157,19 @@ function sanitize(s, rawAssets){
     Object.assign(L, {name:str(l.name, 40, l.type), hidden:bool(l.hidden), end, start:num(l.start, 0, end - .1, 0), text:str(l.text, 300),
       font:one(l.font, FONTS, "serif"), size:num(l.size, 10, 300, 64), bold:bool(l.bold), italic:bool(l.italic),
       shape:one(l.shape, [...SHAPES, ...Object.keys(ELEMENTS)], "square"), align:one(l.align, ALIGNS, "center"), w:num(l.w, 4, 2000, 240), h:num(l.h, 4, 2000, 240),
-      asset:assets[l.asset]?.startsWith("data:image/") ? l.asset : "", fill:one(l.fill, FILLS, "solid"),
-      color:color(l.color, "#ffffff"), color2:color(l.color2, "#f2c76e"), angle:num(l.angle, 0, 360, 90),
+      asset:assets[l.asset]?.startsWith("data:image/") ? l.asset : "", fill:one(l.fill, [...FILLS, "media"], "solid"), alpha:num(l.alpha, 0, 1, 1), tinted:bool(l.tinted),
+      media:assets[l.media]?.startsWith("data:image/") ? l.media : "", gtype:one(l.gtype, ["linear","radial","sweep"], "linear"),
+      color:color(l.color, "#ffffff"), color2:color(l.color2, "#f2c76e"),
       stroke:num(l.stroke, 0, 40, 0), strokeColor:color(l.strokeColor, "#f2c76e"), shadow:num(l.shadow, 0, 60, 0),
       blend:one(l.blend, BLENDS, "source-over")});
     for (const n in TRANSFORM) { const [, a, b, d] = TRANSFORM[n]; L[n] = keys(l[n], a, b, d); }
+    // older files stored only an angle for the gradient
+    const angle = num(l.angle, 0, 360, 90) * Math.PI / 180, dx = +(Math.cos(angle) / 2).toFixed(3), dy = +(Math.sin(angle) / 2).toFixed(3);
+    Object.assign(L, {gx1:num(l.gx1, -1.5, 1.5, -dx), gy1:num(l.gy1, -1.5, 1.5, -dy), gx2:num(l.gx2, -1.5, 1.5, dx), gy2:num(l.gy2, -1.5, 1.5, dy)});
+    L.colorKeys = {v:"#ffffff", k:(Array.isArray(l.colorKeys?.k) ? l.colorKeys.k : []).slice(0, 200)
+      .filter(k => k && Number.isFinite(+k.t) && /^#[0-9a-f]{6}$/i.test(k.v))
+      .map(k => ({t:clamp(+k.t, 0, 60), v:k.v, h:bool(k.h), b:[0,1,2,3].map(i => num(k.b?.[i], i % 2 ? -1 : 0, i % 2 ? 2 : 1, i < 2 ? 0 : 1))}))
+      .sort((a, b) => a.t - b.t)};
     for (const f of (Array.isArray(l.fx) ? l.fx : []).slice(0, 12)) {
       if (!f || !Object.hasOwn(EFFECTS, f.type)) continue;
       const fx = newEffect(f.type); fx.color = color(f.color, "#00ff00");
@@ -168,7 +181,7 @@ function sanitize(s, rawAssets){
   return {project:p, assets};
 }
 function usedAssets(p, all){
-  const used = new Set([p.music, ...p.layers.map(l => l.asset)]);
+  const used = new Set([p.music, ...p.layers.flatMap(l => [l.asset, l.media])]);
   return Object.fromEntries(Object.entries(all).filter(([k]) => used.has(k)));
 }
 
@@ -205,9 +218,10 @@ function toTmrm(p, assets){
   const root = doc.documentElement; root.setAttribute("version", "1");
   const {layers, ...settings} = p, pe = el(root, "project", settings);
   for (const L of layers) {
-    const {text, fx, x, y, scale, rot, opacity, ...plain} = L, le = el(pe, "layer", plain);
+    const {text, fx, x, y, scale, rot, opacity, colorKeys, ...plain} = L, le = el(pe, "layer", plain);
     el(le, "text").textContent = clean(text);
     for (const n in TRANSFORM) prop_(le, n, L[n]);
+    prop_(le, "colorKeys", L.colorKeys);
     for (const f of fx) { const fe = el(le, "effect", {type:f.type, color:f.color}); for (const [n, pr] of Object.entries(f.p)) prop_(fe, n, pr); }
   }
   for (const [id, data] of Object.entries(usedAssets(p, assets))) el(root, "asset", {id}).textContent = data;

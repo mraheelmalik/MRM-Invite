@@ -81,6 +81,37 @@ function paint(g, fill, c1, c2, angle, w, h){
   return gr;
 }
 
+const rgba = (hex, a) => a >= 1 ? hex : `rgba(${[1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)).join(",")},${a})`;
+const colorAt = (L, T) => L.colorKeys.k.length ? value(L.colorKeys, T - L.start) : L.color;
+// The fill of a layer whose box is w × h: a colour, a gradient or a picture.
+function layerPaint(g, L, T, assets, w, h){
+  if (L.fill === "media") {
+    const im = image(assets, L.media);
+    if (!im) return rgba("#808080", L.alpha);
+    const pattern = g.createPattern(im, "no-repeat"), k = Math.max(w / im.width, h / im.height);
+    pattern.setTransform(new DOMMatrix([k, 0, 0, k, -im.width * k / 2, -im.height * k / 2]));
+    return pattern;
+  }
+  if (L.fill !== "gradient") return rgba(colorAt(L, T), L.alpha);
+  const x1 = L.gx1 * w, y1 = L.gy1 * h, x2 = L.gx2 * w, y2 = L.gy2 * h;
+  const gr = L.gtype === "radial" ? g.createRadialGradient(x1, y1, 0, x1, y1, Math.max(1, Math.hypot(x2 - x1, y2 - y1)))
+    : L.gtype === "sweep" ? g.createConicGradient(Math.atan2(y2 - y1, x2 - x1), x1, y1) : g.createLinearGradient(x1, y1, x2, y2 + (x1 === x2 && y1 === y2 ? 1 : 0));
+  gr.addColorStop(0, rgba(L.color, L.alpha)); gr.addColorStop(1, rgba(L.color2, L.alpha));
+  return gr;
+}
+const scratch = document.createElement("canvas");
+// A photo or PNG recoloured with the layer's fill, keeping its transparent parts.
+function tintImage(im, L, T, assets){
+  scratch.width = im.width; scratch.height = im.height;
+  const x = scratch.getContext("2d");
+  x.drawImage(im, 0, 0);
+  x.globalCompositeOperation = "source-in";
+  x.translate(im.width / 2, im.height / 2);
+  x.fillStyle = L.fill === "none" ? "transparent" : layerPaint(x, L, T, assets, im.width, im.height);
+  x.fillRect(-im.width / 2, -im.height / 2, im.width, im.height);
+  return scratch;
+}
+
 // Position, size and visibility of a layer at a moment, after movement effects.
 function pose(L, T){
   const t = T - L.start;
@@ -114,11 +145,11 @@ function pose(L, T){
 
 // Whole lines are drawn so the browser shapes and orders every script correctly.
 // Text Progress reveals them with a moving window, from the side where reading starts.
-function drawText(g, L, m){
+function drawText(g, L, m, T, assets){
   g.font = fontOf(L); g.textAlign = "left"; g.textBaseline = "middle";
   const lines = L.text.split("\n"), lh = lineHeight(L), [w, h] = box(L), total = Array.from(L.text.replace(/\n/g, "")).length;
   const first = m.from * total, last = m.to * total;
-  g.fillStyle = paint(g, L.fill, L.color, L.color2, L.angle, w, h);
+  g.fillStyle = layerPaint(g, L, T, assets, w, h);
   let seen = 0;
   lines.forEach((line, i) => {
     const length = Array.from(line).length;
@@ -152,24 +183,25 @@ function drawLayer(g, L, T, assets, k){
     g.globalCompositeOperation = L.blend;
     // blur and shadow are in canvas pixels, so they are scaled with the output size
     if (m.filters.length) g.filter = m.filters.map(([n, v]) => `${n}(${n === "blur" ? v * k + "px" : n === "hue-rotate" ? v + "deg" : v})`).join(" ");
-    if (m.glow) { g.shadowColor = L.fill === "none" ? L.strokeColor : L.color; g.shadowBlur = m.glow * k; }
+    if (m.glow) { g.shadowColor = L.fill === "none" ? L.strokeColor : colorAt(L, T); g.shadowBlur = m.glow * k; }
     else if (L.shadow) { g.shadowColor = "#000000cc"; g.shadowBlur = L.shadow * k; g.shadowOffsetY = L.shadow * k / 2; }
     g.strokeStyle = L.strokeColor; g.lineWidth = L.stroke; g.lineJoin = "round";
-    if (L.type === "text") drawText(g, L, m);
+    if (L.type === "text") drawText(g, L, m, T, assets);
     else if (L.type === "image") {
       let im = image(assets, L.asset);
       if (im) {
         if (m.chroma) im = chromaKey(im, L.asset, ...m.chroma);
+        if (L.tinted) im = tintImage(im, L, T, assets);
         g.drawImage(im, -L.w/2, -L.h/2, L.w, L.h);
         if (L.stroke) g.strokeRect(-L.w/2, -L.h/2, L.w, L.h);
       }
     } else if (ELEMENTS[L.shape]) {
-      g.fillStyle = g.strokeStyle = paint(g, L.fill, L.color, L.color2, L.angle, L.w, L.h);
+      g.fillStyle = g.strokeStyle = layerPaint(g, L, T, assets, L.w, L.h);
       g.lineJoin = g.lineCap = "round";
       ELEMENTS[L.shape].draw(g, L.w, L.h);
     } else {
       shapePath(g, L.shape, L.w, L.h);
-      if (L.fill !== "none") { g.fillStyle = paint(g, L.fill, L.color, L.color2, L.angle, L.w, L.h); g.fill(); }
+      if (L.fill !== "none") { g.fillStyle = layerPaint(g, L, T, assets, L.w, L.h); g.fill(); }
       if (L.stroke) g.stroke();
     }
     g.restore();
