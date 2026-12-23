@@ -70,8 +70,99 @@ function shapePath(g, shape, w, h){
     case "line": g.rect(-w/2, -h*.04, w, h*.08); break;
     case "parallelogram": pts([[-.25,-.35],[.5,-.35],[.25,.35],[-.5,.35]]); break;
     case "trapezoid": pts([[-.3,-.4],[.3,-.4],[.5,.4],[-.5,.4]]); break;
+    case "straight": g.moveTo(-w/2, 0); g.lineTo(w/2, 0); break;
+    case "zigzag": [[-.5,.5],[-.25,-.5],[0,.5],[.25,-.5],[.5,.5]].forEach(([x, y], i) => i ? g.lineTo(x * w, y * h) : g.moveTo(x * w, y * h)); break;
+    case "wave": g.moveTo(-w/2, 0); g.bezierCurveTo(-w*.33, -h*.65, -w*.17, -h*.65, 0, 0); g.bezierCurveTo(w*.17, h*.65, w*.33, h*.65, w/2, 0); break;
+    case "swoosh": g.moveTo(-w/2, h*.3); g.bezierCurveTo(-w*.15, -h*.9, w*.15, h*.9, w/2, -h*.3); break;
+    case "checkline": g.moveTo(-w/2, 0); g.lineTo(-w*.15, h/2); g.lineTo(w/2, -h/2); break;
     default: g.rect(-w/2, -h/2, w, h);
   }
+}
+// The outline of a shape as lists of points, so that it can be drawn partly and given arrowheads.
+function outline(shape, w, h){
+  const lines = [];
+  let line = null;
+  const add = (x, y) => line.pts.push([x, y]);
+  const open = (x, y) => { line = {pts:[[x, y]], closed:false}; lines.push(line); };
+  const last = () => line.pts[line.pts.length - 1];
+  const to = (x, y) => line ? add(x, y) : open(x, y);
+  const oval = (cx, cy, rx, ry, rot, a, b, ccw) => {
+    let d = b - a;
+    if (ccw) { while (d > 0) d -= Math.PI * 2; if (d < -Math.PI * 2 || a - b >= Math.PI * 2) d = -Math.PI * 2; }
+    else { while (d < 0) d += Math.PI * 2; if (b - a >= Math.PI * 2) d = Math.PI * 2; }
+    for (let i = 0; i <= 64; i++) { const t = a + d * i / 64, x = Math.cos(t) * rx, y = Math.sin(t) * ry; to(cx + x * Math.cos(rot) - y * Math.sin(rot), cy + x * Math.sin(rot) + y * Math.cos(rot)); }
+  };
+  const rect = (x, y, rw, rh) => { open(x, y); add(x + rw, y); add(x + rw, y + rh); add(x, y + rh); line.closed = true; line = null; };
+  shapePath({
+    beginPath(){}, moveTo:open, lineTo:to,
+    closePath(){ if (line) { line.closed = true; line = null; } },
+    bezierCurveTo(a, b, c, d, e, f){
+      const [x, y] = last();
+      for (let i = 1; i <= 40; i++) { const t = i / 40, u = 1 - t; add(u*u*u*x + 3*u*u*t*a + 3*u*t*t*c + t*t*t*e, u*u*u*y + 3*u*u*t*b + 3*u*t*t*d + t*t*t*f); }
+    },
+    ellipse:oval, rect, roundRect(x, y, rw, rh, r){
+      line = null;
+      for (const [cx, cy, a] of [[x + rw - r, y + r, -Math.PI / 2], [x + rw - r, y + rh - r, 0], [x + r, y + rh - r, Math.PI / 2], [x + r, y + r, Math.PI]]) oval(cx, cy, r, r, 0, a, a + Math.PI / 2);
+      line.closed = true; line = null;
+    }
+  }, shape, w, h);
+  // a full circle ends where it starts
+  for (const l of lines) if (!l.closed && l.pts.length > 2 && Math.hypot(l.pts[0][0] - l.pts.at(-1)[0], l.pts[0][1] - l.pts.at(-1)[1]) < .5) l.closed = true;
+  return lines;
+}
+// The part of the outline between two fractions (0…1) of its whole length.
+function partOf(lines, from, to){
+  const segs = [];
+  let total = 0;
+  lines.forEach((l, n) => {
+    const pts = l.closed ? [...l.pts, l.pts[0]] : l.pts;
+    for (let i = 1; i < pts.length; i++) { const len = Math.hypot(pts[i][0] - pts[i-1][0], pts[i][1] - pts[i-1][1]); if (len) { segs.push({a:pts[i-1], b:pts[i], at:total, len, n}); total += len; } }
+  });
+  const out = [], lo = clamp(from, 0, 1) * total, hi = clamp(to, 0, 1) * total;
+  let current = -1;
+  for (const s of segs) {
+    const u = clamp((lo - s.at) / s.len, 0, 1), v = clamp((hi - s.at) / s.len, 0, 1);
+    if (v <= u) continue;
+    const at = f => [s.a[0] + (s.b[0] - s.a[0]) * f, s.a[1] + (s.b[1] - s.a[1]) * f];
+    if (s.n !== current) { out.push([at(u)]); current = s.n; }
+    out.at(-1).push(at(v));
+  }
+  return out;
+}
+function head(g, kind, tip, from, size){
+  const a = Math.atan2(tip[1] - from[1], tip[0] - from[0]);
+  g.save(); g.translate(...tip); g.rotate(a); g.fillStyle = g.strokeStyle; g.setLineDash([]); g.beginPath();
+  if (kind === "arrow") { g.moveTo(size * 1.2, 0); g.lineTo(-size, -size); g.lineTo(-size, size); }
+  else if (kind === "circle") g.arc(0, 0, size * .8, 0, Math.PI * 2);
+  else if (kind === "square") g.rect(-size * .75, -size * .75, size * 1.5, size * 1.5);
+  else { g.moveTo(size, 0); g.lineTo(0, -size); g.lineTo(-size, 0); g.lineTo(0, size); }
+  g.closePath(); g.fill(); g.restore();
+}
+const dashOf = L => L.dash === "dashed" ? [L.stroke * 2.5, L.stroke * 2] : L.dash === "dotted" ? [.01, L.stroke * 2] : [];
+// Strokes a shape's outline, partly if Drawing Progress is on, with heads on open ends.
+function strokeShape(g, L, m, w, h){
+  const open = OPEN_SHAPES.includes(L.shape);
+  g.setLineDash(dashOf(L)); g.lineCap = L.dash === "dotted" ? "round" : L.cap;
+  if (!m.draw && !(open && (L.startHead !== "none" || L.endHead !== "none"))) {
+    shapePath(g, L.shape, w, h);
+    if (open || L.strokeAlign === "center") return g.stroke();
+    // inside or outside: draw twice as wide and keep only one half
+    g.save();
+    if (L.strokeAlign === "outside") { g.rect(-w * 3, -h * 3, w * 6, h * 6); g.clip("evenodd"); shapePath(g, L.shape, w, h); }
+    else g.clip();
+    g.lineWidth = L.stroke * 2; g.stroke(); g.restore();
+    return;
+  }
+  const parts = partOf(outline(L.shape, w, h), ...(m.draw || [0, 1]));
+  g.beginPath();
+  for (const pts of parts) pts.forEach((p, i) => g[i ? "lineTo" : "moveTo"](...p));
+  g.stroke();
+  if (!open || !parts.length) return;
+  const size = Math.max(8, L.stroke * 1.6), first = parts[0], end = parts.at(-1);
+  // direction is taken a little way back from the tip so curves look right
+  const back = (pts, i, step) => { let j = i; while (pts[j + step] && Math.hypot(pts[j][0] - pts[i][0], pts[j][1] - pts[i][1]) < size) j += step; return pts[j]; };
+  if (L.startHead !== "none") head(g, L.startHead, first[0], back(first, 0, 1), size);
+  if (L.endHead !== "none") head(g, L.endHead, end.at(-1), back(end, end.length - 1, -1), size);
 }
 function paint(g, fill, c1, c2, angle, w, h){
   if (fill !== "gradient") return c1;
@@ -115,8 +206,8 @@ function tintImage(im, L, T, assets){
 // Position, size and visibility of a layer at a moment, after movement effects.
 function pose(L, T){
   const t = T - L.start;
-  const m = {x:value(L.x, t), y:value(L.y, t), s:value(L.scale, t), r:value(L.rot, t), o:value(L.opacity, t), sx:value(L.sx, t), sy:value(L.sy, t), kx:value(L.skx, t), ky:value(L.sky, t),
-    filters:[], glow:0, copies:1, dx:0, dy:0, from:0, to:1, chroma:null};
+  const m = {x:value(L.x, t), y:value(L.y, t), s:value(L.scale, t), r:value(L.rot, t), o:value(L.opacity, t), sx:value(L.sx, t) * (L.flipX ? -1 : 1), sy:value(L.sy, t) * (L.flipY ? -1 : 1), kx:value(L.skx, t), ky:value(L.sky, t),
+    filters:[], glow:0, draw:null, copies:1, dx:0, dy:0, from:0, to:1, chroma:null};
   for (const f of L.fx) {
     const v = n => value(f.p[n], t), wave = n => Math.sin(t * v(n) * Math.PI * 2);
     switch (f.type) {
@@ -137,6 +228,7 @@ function pose(L, T){
       case "squeeze": m.sx *= 1 - v("amount"); m.sy *= 1 + v("amount"); break;
       case "flip": m.sx *= Math.cos(t * v("speed") * Math.PI * 2); break;
       case "repeat": m.copies = Math.round(v("count")); m.dx = v("dx"); m.dy = v("dy"); break;
+      case "draw": m.draw = [v("start") / 100, v("end") / 100]; break;
       case "progress": m.from = v("start") / 100; m.to = v("end") / 100; break;
     }
   }
@@ -172,7 +264,10 @@ function drawText(g, L, m, T, assets){
       const x0 = x + from * width - (from <= 0 ? pad : 0), x1 = x + to * width + (to >= 1 ? pad : 0);
       g.beginPath(); g.rect(x0, y - lh, x1 - x0, lh * 2); g.clip();
     }
-    if (L.stroke) g.strokeText(line, x, y);
+    if (L.stroke) {
+      g.setLineDash(dashOf(L)); g.lineCap = L.cap; g.lineWidth = L.strokeAlign === "outside" ? L.stroke * 2 : L.stroke;
+      g.strokeText(line, x, y);
+    }
     if (L.fill !== "none") g.fillText(line, x, y);
     g.restore();
   });
@@ -189,8 +284,8 @@ function drawLayer(g, L, T, assets, k){
     // blur and shadow are in canvas pixels, so they are scaled with the output size
     if (m.filters.length) g.filter = m.filters.map(([n, v]) => `${n}(${n === "blur" ? v * k + "px" : n === "hue-rotate" ? v + "deg" : v})`).join(" ");
     if (m.glow) { g.shadowColor = L.fill === "none" ? L.strokeColor : colorAt(L, T); g.shadowBlur = m.glow * k; }
-    else if (L.shadow) { g.shadowColor = "#000000cc"; g.shadowBlur = L.shadow * k; g.shadowOffsetY = L.shadow * k / 2; }
-    g.strokeStyle = L.strokeColor; g.lineWidth = L.stroke; g.lineJoin = "round";
+    else if (L.shadowOn) { g.shadowColor = L.shadowColor + Math.round(L.shadowAlpha * 255).toString(16).padStart(2, "0"); g.shadowBlur = L.shadow * k; g.shadowOffsetX = L.shx * k; g.shadowOffsetY = L.shy * k; }
+    g.strokeStyle = L.strokeColor; g.lineWidth = L.stroke; g.lineJoin = L.join;
     if (L.type === "text") drawText(g, L, m, T, assets);
     else if (L.type === "image") {
       let im = image(assets, L.asset);
@@ -198,16 +293,18 @@ function drawLayer(g, L, T, assets, k){
         if (m.chroma) im = chromaKey(im, L.asset, ...m.chroma);
         if (L.tinted) im = tintImage(im, L, T, assets);
         g.drawImage(im, -L.w/2, -L.h/2, L.w, L.h);
-        if (L.stroke) g.strokeRect(-L.w/2, -L.h/2, L.w, L.h);
+        if (L.stroke) {
+          const by = L.strokeAlign === "outside" ? L.stroke / 2 : L.strokeAlign === "inside" ? -L.stroke / 2 : 0;
+          g.setLineDash(dashOf(L)); g.strokeRect(-L.w/2 - by, -L.h/2 - by, L.w + by * 2, L.h + by * 2);
+        }
       }
     } else if (ELEMENTS[L.shape]) {
       g.fillStyle = g.strokeStyle = layerPaint(g, L, T, assets, L.w, L.h);
       g.lineJoin = g.lineCap = "round";
       ELEMENTS[L.shape].draw(g, L.w, L.h);
     } else {
-      shapePath(g, L.shape, L.w, L.h);
-      if (L.fill !== "none") { g.fillStyle = layerPaint(g, L, T, assets, L.w, L.h); g.fill(); }
-      if (L.stroke) g.stroke();
+      if (L.fill !== "none" && !OPEN_SHAPES.includes(L.shape)) { shapePath(g, L.shape, L.w, L.h); g.fillStyle = layerPaint(g, L, T, assets, L.w, L.h); g.fill(); }
+      if (L.stroke) strokeShape(g, L, m, L.w, L.h);
     }
     g.restore();
   }

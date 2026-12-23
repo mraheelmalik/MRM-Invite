@@ -5,7 +5,7 @@ const card = $("card");
 
 let screen = "home", P = newProject(), assets = {}, draftId = "";
 let T = 0, playing = false, last = 0, recording = false, sel = "", pps = 60;
-let dock = "", tab = "Shape", fxIndex = 0, active = "", curveOpen = false, moveTab = "Position", linkSize = true, sizeAxis = "sx", curveClip = null;
+let dock = "", tab = "Shape", fxIndex = 0, active = "", curveOpen = false, moveTab = "Position", linkSize = true, sizeAxis = "sx", curveClip = null, borderTab = "Stroke", layerClip = null;
 let props = []; // animatable controls in the open panel
 let undoStack = [], redoStack = [], committed = "", saveTimer = 0;
 const audio = new Audio(); audio.loop = true;
@@ -239,7 +239,7 @@ function timeline(){
       const m = h("div", {className:"kf"}); m.style.left = t * pps + "px"; clip.append(m);
     }
     const eye = iconButton(L.hidden ? "eyeoff" : "eye", "Show or hide " + L.name, act(() => L.hidden = !L.hidden), {className:"eye"});
-    const dot = h("i"); dot.style.background = L.type === "image" ? "#8a8fa8" : L.fill === "none" ? L.strokeColor : L.color;
+    const dot = h("i"); dot.style.background = L.type === "image" ? "#8a8fa8" : L.fill === "none" || OPEN_SHAPES.includes(L.shape) ? L.strokeColor : L.color;
     eye.append(dot);
     return h("div", {className:"row"}, clip, eye);
   });
@@ -298,7 +298,7 @@ function select(id){
 }
 function open_(name){ picking = false; dock = name; active = ""; curveOpen = false; renderDock(); }
 function buttons(){
-  $("undo").disabled = !undoStack.length; $("redo").disabled = !redoStack.length; $("copy").disabled = !layer();
+  $("undo").disabled = !undoStack.length; $("redo").disabled = !redoStack.length; $("copy").disabled = !layer() && !layerClip;
 }
 function refresh(){ loadMusic(); timeline(); renderDock(); buttons(); draw(); }
 
@@ -337,12 +337,49 @@ function layerBar(L){
   const i = P.layers.indexOf(L), back = dock && dock !== "add";
   const swapWith = j => act(() => { if (P.layers[j]) [P.layers[i], P.layers[j]] = [P.layers[j], P.layers[i]]; });
   const title = back ? h("b", {textContent:dock}) : h("input", {value:L.name, maxLength:40, onchange:e => act(() => L.name = e.target.value.trim() || L.type)()});
-  const menu = () => sheet(h("h3", {textContent:L.name}), ...[["Bring forward", swapWith(i + 1)], ["Send backward", swapWith(i - 1)],
-    [L.hidden ? "Show layer" : "Hide layer", act(() => L.hidden = !L.hidden)]].map(([label, fn]) => button(label, () => { closeSheet(); fn(); }, {className:"big"})));
+  const menu = () => sheet(h("h3", {textContent:L.name}), ...[
+    ["Flip horizontally", act(() => L.flipX = !L.flipX)], ["Flip vertically", act(() => L.flipY = !L.flipY)],
+    ["Fit to frame", act(() => toFrame(L, "fit"))], ["Fill frame", act(() => toFrame(L, "fill"))], ["Stretch to frame", act(() => toFrame(L, "stretch"))],
+    ["Copy layer", () => copyLayer(L)], ["Paste layer", pasteLayer, !layerClip], ["Paste style", act(() => pasteStyle(L)), !layerClip],
+    ["Bring forward", swapWith(i + 1)], ["Send backward", swapWith(i - 1)], [L.hidden ? "Show layer" : "Hide layer", act(() => L.hidden = !L.hidden)]
+  ].map(([label, fn, off]) => button(label, () => { closeSheet(); fn(); }, {className:"big", disabled:!!off})));
   $("layerBar").replaceChildren(iconButton("back", "Back", () => back ? open_("") : select("")), title,
     iconButton("copy", "Duplicate", () => $("copy").onclick()),
     iconButton("trash", "Delete layer", act(() => { P.layers.splice(i, 1); sel = ""; })),
     iconButton("more", "More", menu));
+}
+// Sizes a layer against the whole picture and puts it in the middle.
+function toFrame(L, how){
+  const [W, H] = stageSize(P), [w, hh] = box(L), t = local(L), turned = Math.abs(Math.round(value(L.rot, t) / 90)) % 2;
+  const fw = turned ? H : W, fh = turned ? W : H, zoom = value(L.scale, t) || 1;
+  const k = how === "fit" ? Math.min(fw / w, fh / hh) : Math.max(fw / w, fh / hh);
+  setTransform(L, "sx", (how === "stretch" ? fw / w : k) / zoom); setTransform(L, "sy", (how === "stretch" ? fh / hh : k) / zoom);
+  setTransform(L, "x", 0); setTransform(L, "y", 0); setTransform(L, "skx", 0); setTransform(L, "sky", 0);
+}
+function copyLayer(L){
+  layerClip = JSON.parse(JSON.stringify({layer:L, assets:Object.fromEntries([L.asset, L.media].filter(id => assets[id]).map(id => [id, assets[id]]))}));
+  status("Layer copied."); buttons();
+}
+function pasteLayer(){
+  if (!layerClip) return;
+  if (P.layers.length >= 100) return status("A project can have 100 layers.");
+  act(() => {
+    const L = JSON.parse(JSON.stringify(layerClip.layer)), len = L.end - L.start;
+    Object.assign(assets, layerClip.assets);
+    L.id = uid(); L.start = +clamp(T, 0, Math.max(0, P.duration - .1)).toFixed(2); L.end = +Math.min(P.duration, L.start + len).toFixed(2);
+    P.layers.push(L); sel = L.id; dock = "";
+  })();
+}
+// Everything about how a layer looks, but not what it is, where it is or when.
+const STYLE = ["fill","color","color2","alpha","gtype","gx1","gy1","gx2","gy2","media","stroke","strokeColor","cap","join","dash","strokeAlign",
+  "startHead","endHead","shadow","shadowOn","shadowColor","shadowAlpha","shx","shy","blend","fx","colorKeys"];
+function pasteStyle(L){
+  if (!layerClip) return;
+  const from = JSON.parse(JSON.stringify(layerClip.layer));
+  Object.assign(assets, layerClip.assets);
+  for (const key of STYLE) L[key] = from[key];
+  if (L.type === "image") L.tinted = from.tinted;
+  L.fx = L.fx.filter(f => !EFFECTS[f.type].only || EFFECTS[f.type].only === L.type);
 }
 function layerTools(parent, L){
   const tool = (name, label, fn) => { const b = h("button", {type:"button", onclick:fn, title:label}); b.innerHTML = icon(name) + `<span>${label}</span>`; return b; };
@@ -729,7 +766,7 @@ function hexToHsv(hex){
   return [hh * 60, v ? d / v : 0, v];
 }
 // Hue, saturation, brightness, opacity and a hex box.
-function colorSheet(title, start, set){
+function colorSheet(title, start, set, plain){
   const L = layer(); if (!L) return;
   pause();
   let [hh, s, v] = hexToHsv(start);
@@ -741,7 +778,7 @@ function colorSheet(title, start, set){
   range("Hue", 360, hh, x => { hh = x; update(hsvToHex(hh, s, v)); }, form);
   range("Saturation", 100, s * 100, x => { s = x / 100; update(hsvToHex(hh, s, v)); }, form);
   range("Brightness", 100, v * 100, x => { v = x / 100; update(hsvToHex(hh, s, v)); }, form);
-  range("Opacity", 100, L.alpha * 100, x => { L.alpha = x / 100; draw(); }, form);
+  if (!plain) range("Opacity", 100, L.alpha * 100, x => { L.alpha = x / 100; draw(); }, form);
   hex.onchange = () => { const c = "#" + hex.value.replace("#", ""); if (/^#[0-9a-f]{6}$/i.test(c)) { [hh, s, v] = hexToHsv(c); update(c.toLowerCase()); commit(); } else hex.value = start; };
   field(form, "Hex", hex);
   form.append(button("Done", () => { closeSheet(); commit(); refresh(); }, {className:"big"}));
@@ -806,7 +843,7 @@ const panels = {
       chips(el, ALIGNS.map(a => button(a, act(() => L.align = a), {className:L.align === a ? "on" : ""})));
       chips(el, [button("Bold", act(() => L.bold = !L.bold), {className:L.bold ? "on" : ""}), button("Italic", act(() => L.italic = !L.italic), {className:L.italic ? "on" : ""})]);
     } else {
-      if (L.type === "shape") choose(el, "Shape", [...SHAPES, ...Object.keys(ELEMENTS)], L.shape, v => act(() => L.shape = v)());
+      if (L.type === "shape") choose(el, "Shape", [...SHAPES, ...OPEN_SHAPES, ...Object.keys(ELEMENTS)], L.shape, v => act(() => L.shape = v)());
       slider(el, "Width", L.w, 4, 1440, v => L.w = v);
       slider(el, "Height", L.h, 4, 1440, v => L.h = v);
     }
@@ -840,11 +877,32 @@ const panels = {
     }
   },
   "Border & Shadow"(el, L){
-    if (!ELEMENTS[L.shape]) {
-      slider(el, "Border", L.stroke, 0, 40, v => L.stroke = v);
-      colorField(el, "Border color", L.strokeColor, v => L.strokeColor = v);
+    const element = !!ELEMENTS[L.shape];
+    if (element) borderTab = "Shadow";
+    el.append(h("div", {className:"modes"}, ...["Stroke","Shadow"].map(n => button(n, () => { borderTab = n; renderDock(); }, {className:borderTab === n ? "on" : "", disabled:element && n === "Stroke"}))));
+    const stroke = borderTab === "Stroke", on = stroke ? L.stroke > 0 : L.shadowOn;
+    const swatch = h("button", {type:"button", className:"chip", title:stroke ? "Stroke color" : "Shadow color", onclick:() => colorSheet(stroke ? "Stroke color" : "Shadow color", stroke ? L.strokeColor : L.shadowColor, v => L[stroke ? "strokeColor" : "shadowColor"] = v, true)});
+    swatch.style.background = stroke ? L.strokeColor : L.shadowColor;
+    el.append(h("div", {className:"switchRow"}, swatch, h("b", {textContent:borderTab}),
+      h("button", {type:"button", title:borderTab + " on or off", className:"switch" + (on ? " on" : ""), onclick:act(() => { if (stroke) L.stroke = on ? 0 : 8; else L.shadowOn = !on; })})));
+    if (!on) return;
+    const pick = (label, list, key, show = v => v) => el.append(h("div", {className:"pick"}, h("small", {textContent:label}),
+      ...list.map(v => button(show(v), act(() => L[key] = v), {className:L[key] === v ? "on" : "", title:label + " " + v}))));
+    if (stroke) {
+      slider(el, "Size", L.stroke, 1, 40, v => L.stroke = v);
+      pick("Line", DASHES, "dash");
+      if (!OPEN_SHAPES.includes(L.shape)) pick("Position", ALIGN_STROKE, "strokeAlign");
+      if (L.type === "shape") { pick("Ends", CAPS, "cap"); pick("Corners", JOINS, "join"); }
+      if (OPEN_SHAPES.includes(L.shape)) {
+        const mark = {none:"—", arrow:"➤", circle:"●", square:"■", diamond:"◆"};
+        pick("Start", HEADS, "startHead", v => mark[v]); pick("End", HEADS, "endHead", v => mark[v]);
+      }
+    } else {
+      slider(el, "Blur", L.shadow, 0, 60, v => L.shadow = v);
+      slider(el, "Alpha", Math.round(L.shadowAlpha * 100), 0, 100, v => L.shadowAlpha = v / 100);
+      slider(el, "Move X", L.shx, -200, 200, v => L.shx = v);
+      slider(el, "Move Y", L.shy, -200, 200, v => L.shy = v);
     }
-    slider(el, "Shadow", L.shadow, 0, 60, v => L.shadow = v);
   },
   "Blending & Opacity"(el, L){
     animated(el, L, "Opacity", L.opacity, 0, 1, 1);
@@ -863,16 +921,27 @@ const panels = {
         iconButton("trash", "Remove " + def.name, act(() => { L.fx.splice(i, 1); fxIndex = 0; active = ""; }))));
       if (i !== fxIndex) return;
       for (const [n, [min, max, d]] of Object.entries(def.p)) animated(cardEl, L, n[0].toUpperCase() + n.slice(1), f.p[n], min, max, d);
+      if (f.type === "draw") chips(cardEl, DRAW_PRESETS.map(n => button(n, act(() => { drawPreset(L, f, n); T = L.start; }))));
       if (f.type === "chroma") colorField(cardEl, "Key color", f.color, v => f.color = v);
     });
   }
 };
-const CATEGORY_COLORS = {Blur:"#3b5bdb", Light:"#e8a317", Color:"#c2367a", Move:"#1c8c6b", Distortion:"#7b52c9", "3D":"#4a5568", Repeat:"#8f3f97", Text:"#2b7fb8"};
+const DRAW_PRESETS = ["Draw gradually", "Erase gradually", "Draw then erase"];
+function drawPreset(L, fx, name){
+  const len = L.end - L.start, d = Math.min(2, len);
+  fx.p.start.k = []; fx.p.end.k = []; fx.p.start.v = 0; fx.p.end.v = 100;
+  const move = (p, a, b) => { addKey(p, a, 0, CURVES.Linear); addKey(p, b, 100); };
+  if (name === "Draw gradually") move(fx.p.end, 0, d);
+  if (name === "Erase gradually") move(fx.p.start, 0, d);
+  if (name === "Draw then erase") { move(fx.p.end, 0, Math.min(2, len / 2)); move(fx.p.start, Math.max(len / 2, len - 2), len); }
+}
+const CATEGORY_COLORS = {Drawing:"#0f766e", Blur:"#3b5bdb", Light:"#e8a317", Color:"#c2367a", Move:"#1c8c6b", Distortion:"#7b52c9", "3D":"#4a5568", Repeat:"#8f3f97", Text:"#2b7fb8"};
 function effectThumb(type){
   const sample = newProject({ratio:"1:1", bg:"solid", bg1:"#20243a"}), def = EFFECTS[type];
   const L = def.only === "text" ? newLayer("text", {text:"Abc", size:260, bold:true}) : newLayer("shape", {shape:"heart", w:420, h:420, color:"#d4f53c", color2:"#ff5c8a", fill:"gradient"});
   const fx = newEffect(type);
   if (type === "progress") fx.p.end.v = 66;
+  if (type === "draw") { fx.p.end.v = 70; L.fill = "none"; L.stroke = 34; L.strokeColor = "#d4f53c"; }
   if (type === "chroma") { L.fill = "solid"; L.stroke = 30; }
   else L.fx.push(fx);
   sample.layers.push(L);
@@ -883,7 +952,7 @@ function effectThumb(type){
 }
 function effectBrowser(L){
   pause();
-  const list = Object.entries(EFFECTS).filter(([, d]) => !d.only || d.only === L.type);
+  const list = Object.entries(EFFECTS).filter(([, d]) => !d.only || d.only === L.type && !ELEMENTS[L.shape]);
   let category = "";
   const results = h("div"), search = h("input", {type:"search", placeholder:"Search effects", className:"search", oninput:() => show_()});
   const close = () => { $("sheet").classList.remove("full"); closeSheet(); };
@@ -893,6 +962,7 @@ function effectBrowser(L){
     act(() => {
       const fx = newEffect(type);
       if (type === "progress") { addKey(fx.p.end, 0, 0, CURVES.Linear); addKey(fx.p.end, Math.min(2, L.end - L.start), 100); }
+      if (type === "draw") { drawPreset(L, fx, "Draw gradually"); if (!L.stroke) L.stroke = 8; }
       fxIndex = L.fx.push(fx) - 1; active = "";
     })();
   };
@@ -943,6 +1013,11 @@ function addPanel(parent){
   const close = iconButton("close", "Close", () => open_(""));
   parent.append(h("div", {className:"addMain"}, tabs, grid), h("div", {className:"addSide"}, pick("Calligraphy"), pick("Text"), close));
   tabs.scrollLeft = scroll;
+  if (tab === "Shape") for (const shape of OPEN_SHAPES) {
+    const c = h("canvas", {width:88, height:88}), g = c.getContext("2d");
+    g.translate(44, 44); g.strokeStyle = "#c3c5d0"; g.lineWidth = 6; g.lineCap = g.lineJoin = "round"; shapePath(g, shape, 68, 44); g.stroke();
+    grid.append(h("button", {title:shape, onclick:() => add("shape", {shape, name:shape, fill:"none", stroke:12, strokeColor:"#d4f53c", w:420, h:shape === "straight" ? 40 : 200})}, c));
+  }
   if (tab === "Shape") for (const shape of SHAPES) {
     const c = h("canvas", {width:88, height:88}), g = c.getContext("2d");
     g.translate(44, 44); g.fillStyle = "#c3c5d0"; shapePath(g, shape, 72, 72); g.fill();
@@ -1190,7 +1265,7 @@ $("toStart").onclick = () => { pause(); setTime(0); renderDock(); };
 $("toEnd").onclick = () => { pause(); setTime(P.duration); renderDock(); };
 $("undo").onclick = () => travel(undoStack, redoStack);
 $("redo").onclick = () => travel(redoStack, undoStack);
-$("copy").onclick = () => { const L = layer(); if (!L) return; act(() => {
+$("copy").onclick = () => { const L = layer(); if (!L) return pasteLayer(); act(() => {
   const c = JSON.parse(JSON.stringify(L)); c.id = uid(); P.layers.splice(P.layers.indexOf(L) + 1, 0, c); sel = c.id;
 })(); };
 $("zoom").onclick = () => { pps = pps >= 120 ? 30 : pps * 2; timeline(); };

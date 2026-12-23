@@ -6,6 +6,10 @@ const FONTS = ["serif","sans-serif","cursive","monospace","fantasy","nastaliq","
 const ALIGNS = ["center","left","right"];
 const BLENDS = ["source-over","lighter","screen","multiply","overlay","darken","lighten","difference"];
 const SHAPES = ["circle","square","rounded","triangle","diamond","pentagon","hexagon","star","flower","heart","arrow","plus","ring","arc","pie","line","parallelogram","trapezoid"];
+// Lines that are not closed: they take arrowheads and are drawn as outlines only.
+const OPEN_SHAPES = ["straight","zigzag","wave","swoosh","checkline"];
+const CAPS = ["round","butt","square"], JOINS = ["round","miter","bevel"], DASHES = ["solid","dashed","dotted"],
+  ALIGN_STROKE = ["center","outside","inside"], HEADS = ["none","arrow","circle","square","diamond"];
 const FILLS = ["solid","gradient","none"];
 const PARTICLES = ["none","petals","confetti","snow"];
 const TRANSFORM = {x:["Position X",-2000,2000,0], y:["Position Y",-2000,2000,0], scale:["Scale",0,6,1], rot:["Rotation",-720,720,0], opacity:["Opacity",0,1,1],
@@ -28,6 +32,7 @@ const EFFECTS = {
   squeeze:{cat:"Distortion",name:"Squeeze",p:{amount:[-.9,.9,.3]}},
   flip:{cat:"3D",name:"Card Flip",p:{speed:[0,5,.5]}},
   repeat:{cat:"Repeat",name:"Repeat",p:{count:[1,12,3],dx:[-500,500,0],dy:[-500,500,110]}},
+  draw:{cat:"Drawing",name:"Drawing Progress",only:"shape",p:{start:[0,100,0],end:[0,100,100]}},
   progress:{cat:"Text",name:"Text Progress",only:"text",p:{start:[0,100,0],end:[0,100,100]}}
 };
 const CURVES = {"Linear":[0,0,1,1], "Ease in":[.55,0,1,.45], "Ease out":[0,.55,.45,1], "Smooth":[.65,0,.35,1], "Overshoot":[.34,1.56,.64,1]};
@@ -113,7 +118,8 @@ function addKey(p, t, v, curve = CURVES.Smooth){
 function newLayer(type, extra = {}){
   const L = {id:uid(), type, name:type, hidden:false, start:0, end:8, text:"Your text", font:"serif", size:64, bold:false, italic:false, align:"center",
     shape:"square", w:240, h:240, asset:"", fill:"solid", color:"#ffffff", color2:"#f2c76e", alpha:1, gtype:"linear", gx1:0, gy1:-.5, gx2:0, gy2:.5, media:"", tinted:false,
-    stroke:0, strokeColor:"#f2c76e", shadow:0, blend:"source-over", fx:[]};
+    stroke:0, strokeColor:"#f2c76e", cap:"round", join:"round", dash:"solid", strokeAlign:"center", startHead:"none", endHead:"none",
+    shadow:12, shadowOn:false, shadowColor:"#000000", shadowAlpha:.8, shx:0, shy:6, flipX:false, flipY:false, blend:"source-over", fx:[]};
   for (const k in TRANSFORM) L[k] = prop(TRANSFORM[k][3]);
   L.colorKeys = prop("#ffffff");
   return Object.assign(L, extra);
@@ -201,11 +207,16 @@ function sanitize(s, rawAssets){
     const end = num(l.end, .1, duration, duration);
     Object.assign(L, {name:str(l.name, 40, l.type), hidden:bool(l.hidden), end, start:num(l.start, 0, end - .1, 0), text:str(l.text, 300),
       font:one(l.font, FONTS, "serif"), size:num(l.size, 10, 300, 64), bold:bool(l.bold), italic:bool(l.italic),
-      shape:one(l.shape, [...SHAPES, ...Object.keys(ELEMENTS)], "square"), align:one(l.align, ALIGNS, "center"), w:num(l.w, 4, 2000, 240), h:num(l.h, 4, 2000, 240),
+      shape:one(l.shape, [...SHAPES, ...OPEN_SHAPES, ...Object.keys(ELEMENTS)], "square"), align:one(l.align, ALIGNS, "center"), w:num(l.w, 4, 2000, 240), h:num(l.h, 4, 2000, 240),
       asset:assets[l.asset]?.startsWith("data:image/") ? l.asset : "", fill:one(l.fill, [...FILLS, "media"], "solid"), alpha:num(l.alpha, 0, 1, 1), tinted:bool(l.tinted),
       media:assets[l.media]?.startsWith("data:image/") ? l.media : "", gtype:one(l.gtype, ["linear","radial","sweep"], "linear"),
       color:color(l.color, "#ffffff"), color2:color(l.color2, "#f2c76e"),
       stroke:num(l.stroke, 0, 40, 0), strokeColor:color(l.strokeColor, "#f2c76e"), shadow:num(l.shadow, 0, 60, 0),
+      cap:one(l.cap, CAPS, "round"), join:one(l.join, JOINS, "round"), dash:one(l.dash, DASHES, "solid"), strokeAlign:one(l.strokeAlign, ALIGN_STROKE, "center"),
+      startHead:one(l.startHead, HEADS, "none"), endHead:one(l.endHead, HEADS, "none"),
+      // older files had only a shadow size
+      shadowOn:l.shadowOn === undefined ? num(l.shadow, 0, 60, 0) > 0 : bool(l.shadowOn), shadowColor:color(l.shadowColor, "#000000"), shadowAlpha:num(l.shadowAlpha, 0, 1, .8),
+      shx:num(l.shx, -200, 200, 0), shy:num(l.shy, -200, 200, num(l.shadow, 0, 60, 0) / 2), flipX:bool(l.flipX), flipY:bool(l.flipY),
       blend:one(l.blend, BLENDS, "source-over")});
     for (const n in TRANSFORM) { const [, a, b, d] = TRANSFORM[n]; L[n] = keys(l[n], a, b, d); }
     // older files stored only an angle for the gradient

@@ -194,6 +194,17 @@ svg{width:22px;height:22px;vertical-align:middle}
 .curveList button{width:40px;height:40px;border-radius:8px;flex:none}.curveList button.on{background:#12141d;color:#31f5ad}
 .curveList svg{width:34px;height:34px}
 .curveList.families{background:#222638}
+.switchRow{display:flex;align-items:center;gap:10px;padding:4px 2px}
+.switchRow b{flex:1;font-weight:500}
+.chip{width:30px;height:30px;border-radius:6px;border:2px solid #fff;flex:none}
+.switch{width:46px;height:24px;border-radius:12px;background:#4a5070;position:relative;flex:none}
+.switch::after{content:"";position:absolute;left:3px;top:3px;width:18px;height:18px;border-radius:50%;background:#fff}
+.switch.on{background:#31f5ad}.switch.on::after{left:25px}
+.pick{display:flex;gap:3px;align-items:center;margin:5px 0}
+.pick small{width:62px;flex:none;color:#b9bdd0}
+.pick button{flex:1;min-width:0;height:32px;background:#2b3045;border-radius:5px;font-size:12px}
+.pick button.on{background:#12141d;color:#31f5ad}
+#sheet .big:disabled{opacity:.35}
 </style>
 </head>
 <body>
