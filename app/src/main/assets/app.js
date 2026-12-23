@@ -408,7 +408,7 @@ function pasteLayer(){
   })();
 }
 // Everything about how a layer looks, but not what it is, where it is or when.
-const STYLE = ["fill","color","color2","alpha","gtype","gx1","gy1","gx2","gy2","media","stroke","strokeColor","cap","join","dash","strokeAlign",
+const STYLE = ["fill","color","color2","alpha","gtype","gx1","gy1","gx2","gy2","mids","media","stroke","strokeColor","cap","join","dash","strokeAlign",
   "startHead","endHead","shadow","shadowOn","shadowColor","shadowAlpha","shx","shy","blend","fx","colorKeys"];
 function pasteStyle(L){
   if (!layerClip) return;
@@ -621,6 +621,7 @@ function inherit(L, G){
 }
 // Puts the layers back looking and moving as the group showed them.
 function ungroup(G){
+  if (G.mask !== "none" || G.children.some(c => c.mask !== "none")) return status("Turn the mask off before ungrouping.");
   const still = Object.keys(TRANSFORM).every(n => !G[n].k.length && (n === "x" || n === "y" || G[n].v === TRANSFORM[n][3]))
     && !G.flipX && !G.flipY && !G.fx.some(f => MOVEMENT.includes(f.type));
   const back = [], length = G.end - G.start;
@@ -1253,9 +1254,23 @@ const panels = {
         const b = button("", () => colorSheet(label, L[key], v => L[key] = v), {title:label, className:"stop"});
         b.style.background = L[key]; return b;
       };
-      const bar = h("div", {className:"gradbar"}); bar.style.background = `linear-gradient(90deg,${L.color},${L.color2})`;
+      const bar = h("div", {className:"gradbar"}); bar.style.background = `linear-gradient(90deg,${[{p:0, c:L.color}, ...L.mids, {p:1, c:L.color2}].map(s => s.c + " " + s.p * 100 + "%")})`;
       el.append(h("div", {className:"stops"}, stop("color", "Start color"), bar, stop("color2", "End color")),
         h("small", {textContent:"Drag the two round handles on the preview."}));
+      L.mids.forEach((m, i) => {
+        const b = button("", () => colorSheet("Middle color", L.mids[i].c, v => L.mids[i].c = v), {title:"Middle color " + (i + 1), className:"stop"});
+        b.style.background = m.c;
+        const place = h("input", {type:"range", min:1, max:99, value:Math.round(m.p * 100), title:"Position of color " + (i + 1),
+          oninput:e => { L.mids[i].p = e.target.value / 100; draw(); }, onchange:() => act(() => L.mids.sort((a, b) => a.p - b.p))()});
+        el.append(h("div", {className:"midrow"}, b, place, iconButton("trash", "Remove color " + (i + 1), act(() => L.mids.splice(i, 1)))));
+      });
+      el.append(button("＋ Add color", act(() => {
+        const at = [0, ...L.mids.map(m => m.p), 1];
+        let gap = 0;
+        for (let i = 1; i < at.length - 1; i++) if (at[i + 1] - at[i] > at[gap + 1] - at[gap]) gap = i;
+        L.mids.push({p:+((at[gap] + at[gap + 1]) / 2).toFixed(2), c:"#ffffff"});
+        L.mids.sort((a, b) => a.p - b.p);
+      }), {className:"addfx", disabled:L.mids.length >= 4}));
     }
     if (mode === "media") {
       if (isImage) el.append(h("p", {textContent:"Showing the original picture."}));
@@ -1293,6 +1308,10 @@ const panels = {
   "Blending & Opacity"(el, L){
     animated(el, L, "Opacity", L.opacity, 0, 1, 1);
     choose(el, "Blend", BLENDS, L.blend, v => act(() => L.blend = v)());
+    el.append(h("div", {className:"pick"}, h("small", {textContent:"Mask"}), ...[["none","Off"], ["clip","Clip below"], ["cut","Cut out"]]
+      .map(([v, label]) => button(label, act(() => L.mask = v), {className:L.mask === v ? "on" : ""}))),
+      h("small", {textContent:L.mask === "none" ? "A mask uses this layer's shape on the layers below it."
+        : L.mask === "clip" ? "Layers below show only inside this layer." : "This layer makes a hole in the layers below."}));
   },
   "Presets"(el, L){
     el.append(h("p", {textContent:"A preset adds keyframes that you can edit afterwards."}));
@@ -1321,13 +1340,15 @@ function drawPreset(L, fx, name){
   if (name === "Erase gradually") move(fx.p.start, 0, d);
   if (name === "Draw then erase") { move(fx.p.end, 0, Math.min(2, len / 2)); move(fx.p.start, Math.max(len / 2, len - 2), len); }
 }
-const CATEGORY_COLORS = {Drawing:"#0f766e", Blur:"#3b5bdb", Light:"#e8a317", Color:"#c2367a", Move:"#1c8c6b", Distortion:"#7b52c9", "3D":"#4a5568", Repeat:"#8f3f97", Text:"#2b7fb8"};
+const CATEGORY_COLORS = {Drawing:"#0f766e", Reveal:"#b45309", Blur:"#3b5bdb", Light:"#e8a317", Color:"#c2367a", Move:"#1c8c6b", Distortion:"#7b52c9", "3D":"#4a5568", Repeat:"#8f3f97", Text:"#2b7fb8"};
 function effectThumb(type){
   const sample = newProject({ratio:"1:1", bg:"solid", bg1:"#20243a"}), def = EFFECTS[type];
   const L = def.only === "text" ? newLayer("text", {text:"Abc", size:260, bold:true}) : newLayer("shape", {shape:"heart", w:420, h:420, color:"#d4f53c", color2:"#ff5c8a", fill:"gradient"});
   const fx = newEffect(type);
   if (type === "progress") fx.p.end.v = 66;
   if (type === "draw") { fx.p.end.v = 70; L.fill = "none"; L.stroke = 34; L.strokeColor = "#d4f53c"; }
+  if (fx.p.progress) fx.p.progress.v = 62;
+  if (type === "shine") fx.p.speed.v = 3.9;
   if (type === "chroma") { L.fill = "solid"; L.stroke = 30; }
   else L.fx.push(fx);
   sample.layers.push(L);
@@ -1349,6 +1370,8 @@ function effectBrowser(L){
       const fx = newEffect(type);
       if (type === "progress") { addKey(fx.p.end, 0, 0, CURVES.Linear); addKey(fx.p.end, Math.min(2, L.end - L.start), 100); }
       if (type === "draw") { drawPreset(L, fx, "Draw gradually"); if (!L.stroke) L.stroke = 8; }
+      if (fx.p.progress) { addKey(fx.p.progress, 0, 0, CURVES.Linear); addKey(fx.p.progress, Math.min(1.5, L.end - L.start), 100); }
+      if (type === "flow") { if (L.fill !== "gradient") L.fill = "gradient"; if (L.type === "image") L.tinted = true; }
       fxIndex = L.fx.push(fx) - 1; active = "";
     })();
   };

@@ -11,6 +11,7 @@ const OPEN_SHAPES = ["straight","zigzag","wave","swoosh","checkline"];
 const CAPS = ["round","butt","square"], JOINS = ["round","miter","bevel"], DASHES = ["solid","dashed","dotted"],
   ALIGN_STROKE = ["center","outside","inside"], HEADS = ["none","arrow","circle","square","diamond"];
 const FILLS = ["solid","gradient","none"];
+const MASKS = ["none","clip","cut"];
 const PARTICLES = ["none","petals","confetti","snow"];
 const TRANSFORM = {x:["Position X",-2000,2000,0], y:["Position Y",-2000,2000,0], scale:["Scale",0,6,1], rot:["Rotation",-720,720,0], opacity:["Opacity",0,1,1],
   sx:["Width",-50,50,1], sy:["Height",-50,50,1], skx:["X Skew",-80,80,0], sky:["Y Skew",-80,80,0]};
@@ -31,6 +32,12 @@ const EFFECTS = {
   spin:{cat:"Move",name:"Auto Spin",p:{speed:[-720,720,90]}},
   squeeze:{cat:"Distortion",name:"Squeeze",p:{amount:[-.9,.9,.3]}},
   flip:{cat:"3D",name:"Card Flip",p:{speed:[0,5,.5]}},
+  wipe:{cat:"Reveal",name:"Wipe",p:{progress:[0,100,100],angle:[-180,180,0]}},
+  iris:{cat:"Reveal",name:"Circle Reveal",p:{progress:[0,100,100]}},
+  blinds:{cat:"Reveal",name:"Blinds",p:{progress:[0,100,100],strips:[2,30,8]}},
+  shine:{cat:"Light",name:"Shine Sweep",p:{speed:[0,3,.5],width:[.05,1,.3],strength:[0,1,.8]}},
+  flicker:{cat:"Light",name:"Flicker",p:{amount:[0,1,.5],speed:[1,30,8]}},
+  flow:{cat:"Color",name:"Gradient Flow",p:{speed:[-3,3,.4]}},
   repeat:{cat:"Repeat",name:"Repeat",p:{count:[1,12,3],dx:[-500,500,0],dy:[-500,500,110]}},
   draw:{cat:"Drawing",name:"Drawing Progress",only:"shape",p:{start:[0,100,0],end:[0,100,100]}},
   progress:{cat:"Text",name:"Text Progress",only:"text",p:{start:[0,100,0],end:[0,100,100]}}
@@ -117,7 +124,7 @@ function addKey(p, t, v, curve = CURVES.Smooth){
 /* ---------- layers, presets, templates ---------- */
 function newLayer(type, extra = {}){
   const L = {id:uid(), type, name:type, hidden:false, start:0, end:8, text:"Your text", font:"serif", size:64, bold:false, italic:false, align:"center",
-    shape:"square", w:240, h:240, asset:"", fill:"solid", color:"#ffffff", color2:"#f2c76e", alpha:1, gtype:"linear", gx1:0, gy1:-.5, gx2:0, gy2:.5, media:"", tinted:false,
+    shape:"square", w:240, h:240, asset:"", fill:"solid", color:"#ffffff", color2:"#f2c76e", alpha:1, gtype:"linear", gx1:0, gy1:-.5, gx2:0, gy2:.5, mids:[], mask:"none", media:"", tinted:false,
     stroke:0, strokeColor:"#f2c76e", cap:"round", join:"round", dash:"solid", strokeAlign:"center", startHead:"none", endHead:"none",
     shadow:12, shadowOn:false, shadowColor:"#000000", shadowAlpha:.8, shx:0, shy:6, flipX:false, flipY:false, blend:"source-over", fx:[]};
   for (const k in TRANSFORM) L[k] = prop(TRANSFORM[k][3]);
@@ -219,7 +226,7 @@ function sanitize(s, rawAssets){
       // older files had only a shadow size
       shadowOn:l.shadowOn === undefined ? num(l.shadow, 0, 60, 0) > 0 : bool(l.shadowOn), shadowColor:color(l.shadowColor, "#000000"), shadowAlpha:num(l.shadowAlpha, 0, 1, .8),
       shx:num(l.shx, -200, 200, 0), shy:num(l.shy, -200, 200, num(l.shadow, 0, 60, 0) / 2), flipX:bool(l.flipX), flipY:bool(l.flipY),
-      blend:one(l.blend, BLENDS, "source-over")});
+      blend:one(l.blend, BLENDS, "source-over"), mask:one(l.mask, MASKS, "none"), mids:cleanMids(l.mids)});
     for (const n in TRANSFORM) { const [, a, b, d] = TRANSFORM[n]; L[n] = keys(l[n], a, b, d); }
     // older files stored only an angle for the gradient
     const angle = num(l.angle, 0, 360, 90) * Math.PI / 180, dx = +(Math.cos(angle) / 2).toFixed(3), dy = +(Math.sin(angle) / 2).toFixed(3);
@@ -243,6 +250,13 @@ function sanitize(s, rawAssets){
   };
   for (const l of s.layers.slice(0, 100)) layer(l, p.layers, 0);
   return {project:p, assets};
+}
+// Extra gradient colours between the two ends.
+function cleanMids(src){
+  let list = src;
+  if (typeof list === "string") try { list = JSON.parse(list); } catch (e) { list = []; }
+  return (Array.isArray(list) ? list : []).slice(0, 4).filter(m => m && Number.isFinite(+m.p) && /^#[0-9a-f]{6}$/i.test(m.c))
+    .map(m => ({p:clamp(+m.p, .01, .99), c:m.c})).sort((a, b) => a.p - b.p);
 }
 // A drawn shape: contours of [x, y, smooth], with x and y as fractions of the layer's width and height.
 function cleanPath(src){
@@ -292,9 +306,9 @@ function toTmrm(p, assets){
   const root = doc.documentElement; root.setAttribute("version", "1");
   const {layers, ...settings} = p, pe = el(root, "project", settings);
   const write = (parent, L) => {
-    const {text, fx, colorKeys, children, path, ...plain} = L;
+    const {text, fx, colorKeys, children, path, mids, ...plain} = L;
     for (const n in TRANSFORM) delete plain[n];
-    const le = el(parent, "layer", path ? {...plain, path:JSON.stringify(path)} : plain);
+    const le = el(parent, "layer", {...plain, mids:JSON.stringify(mids), ...(path && {path:JSON.stringify(path)})});
     el(le, "text").textContent = clean(text);
     for (const n in TRANSFORM) prop_(le, n, L[n]);
     prop_(le, "colorKeys", L.colorKeys);

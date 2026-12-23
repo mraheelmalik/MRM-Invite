@@ -205,7 +205,16 @@ function layerPaint(g, L, T, assets, w, h){
   const x1 = L.gx1 * w, y1 = L.gy1 * h, x2 = L.gx2 * w, y2 = L.gy2 * h;
   const gr = L.gtype === "radial" ? g.createRadialGradient(x1, y1, 0, x1, y1, Math.max(1, Math.hypot(x2 - x1, y2 - y1)))
     : L.gtype === "sweep" ? g.createConicGradient(Math.atan2(y2 - y1, x2 - x1), x1, y1) : g.createLinearGradient(x1, y1, x2, y2 + (x1 === x2 && y1 === y2 ? 1 : 0));
-  gr.addColorStop(0, rgba(L.color, L.alpha)); gr.addColorStop(1, rgba(L.color2, L.alpha));
+  const stops = [{p:0, c:L.color}, ...L.mids, {p:1, c:L.color2}];
+  const flow = L.fx.find(f => f.type === "flow");
+  if (!flow) { for (const s of stops) gr.addColorStop(s.p, rgba(s.c, L.alpha)); return gr; }
+  // flowing colours run there and back, so they repeat without a seam
+  const phase = (T - L.start) * value(flow.p.speed, T - L.start);
+  const at = u => {
+    const x = Math.abs(((u % 2) + 2) % 2 - 1), v = 1 - x, i = stops.findIndex((s, n) => n && v <= s.p), a = stops[i - 1], b = stops[i];
+    return mixHex(a.c, b.c, (v - a.p) / (b.p - a.p || 1));
+  };
+  for (let i = 0; i <= 24; i++) gr.addColorStop(i / 24, rgba(at(i / 24 - phase * 2), L.alpha));
   return gr;
 }
 const scratch = document.createElement("canvas");
@@ -225,7 +234,7 @@ function tintImage(im, L, T, assets){
 function pose(L, T){
   const t = T - L.start;
   const m = {x:value(L.x, t), y:value(L.y, t), s:value(L.scale, t), r:value(L.rot, t), o:value(L.opacity, t), sx:value(L.sx, t) * (L.flipX ? -1 : 1), sy:value(L.sy, t) * (L.flipY ? -1 : 1), kx:value(L.skx, t), ky:value(L.sky, t),
-    filters:[], glow:0, draw:null, copies:1, dx:0, dy:0, from:0, to:1, chroma:null};
+    filters:[], reveal:[], shine:null, glow:0, draw:null, copies:1, dx:0, dy:0, from:0, to:1, chroma:null};
   for (const f of L.fx) {
     const v = n => value(f.p[n], t), wave = n => Math.sin(t * v(n) * Math.PI * 2);
     switch (f.type) {
@@ -247,6 +256,10 @@ function pose(L, T){
       case "flip": m.sx *= Math.cos(t * v("speed") * Math.PI * 2); break;
       case "repeat": m.copies = Math.round(v("count")); m.dx = v("dx"); m.dy = v("dy"); break;
       case "draw": m.draw = [v("start") / 100, v("end") / 100]; break;
+      case "wipe": case "iris": case "blinds":
+        m.reveal.push({type:f.type, p:clamp(v("progress") / 100, 0, 1), angle:f.p.angle ? v("angle") : 0, strips:f.p.strips ? Math.round(v("strips")) : 0}); break;
+      case "shine": m.shine = {at:((t * v("speed")) % 1 + 1) % 1, width:v("width"), strength:v("strength")}; break;
+      case "flicker": m.o *= 1 - v("amount") * Math.abs(noise(Math.floor(t * v("speed")))); break;
       case "progress": m.from = v("start") / 100; m.to = v("end") / 100; break;
     }
   }
@@ -338,17 +351,80 @@ function groupPicture(L, m, T, assets, k, view){
   c.width = Math.max(1, Math.ceil(w * res)); c.height = Math.max(1, Math.ceil(h * res));
   const g = c.getContext("2d");
   g.setTransform(res, 0, 0, res, -x0 * res, -y0 * res);
-  for (const child of L.children) drawLayer(g, child, T - L.start, assets, res, [x0, y0, x1, y1]);
+  drawList(g, L.children, T - L.start, assets, res, [x0, y0, x1, y1]);
   return [c, x0, y0, c.width / res, c.height / res];
 }
+// Spare canvases the size of the one being drawn on, for work that must be combined in one step.
+const spare = [];
+let spares = 0;
+function borrow(g){
+  const c = spare[spares] || (spare[spares] = document.createElement("canvas"));
+  spares++;
+  c.width = g.canvas.width; c.height = g.canvas.height;
+  const x = c.getContext("2d"); x.setTransform(g.getTransform());
+  return x;
+}
+function stamp(g, x, blend = "source-over"){
+  g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = blend; g.drawImage(x.canvas, 0, 0); g.restore();
+  spares--;
+}
+const shown = (L, T) => !L.hidden && T >= L.start && T <= L.end;
+// A mask layer is not seen itself: it keeps, or cuts away, what is below it in the same list.
+function drawList(g, list, T, assets, k, view){
+  let last = -1;
+  list.forEach((L, i) => { if (L.mask !== "none" && shown(L, T)) last = i; });
+  if (last >= 0) {
+    const under = borrow(g);
+    for (const L of list.slice(0, last + 1)) {
+      if (L.mask === "none") drawLayer(under, L, T, assets, k, view);
+      else if (shown(L, T)) {
+        const shape = borrow(under);
+        drawLayer(shape, L, T, assets, k, view);
+        stamp(under, shape, L.mask === "clip" ? "destination-in" : "destination-out");
+      }
+    }
+    stamp(g, under);
+  }
+  for (const L of list.slice(last + 1)) drawLayer(g, L, T, assets, k, view);
+}
+// Hides the part of a layer that a reveal effect has not reached yet, in the layer's own coordinates.
+function revealClip(g, L, r){
+  if (r.p >= 1) return;
+  const [w, h] = box(L), pad = (L.stroke || 0) + 40;
+  g.beginPath();
+  if (r.type === "iris") g.arc(0, 0, r.p * (Math.hypot(w, h) / 2 + pad), 0, Math.PI * 2);
+  else if (r.type === "blinds") {
+    const each = (h + pad * 2) / r.strips;
+    for (let i = 0; i < r.strips; i++) g.rect(-w / 2 - pad, -h / 2 - pad + i * each, w + pad * 2, each * r.p);
+  } else {
+    const a = r.angle * Math.PI / 180, E = Math.abs(w / 2 * Math.cos(a)) + Math.abs(h / 2 * Math.sin(a)) + pad, R = Math.hypot(w, h) + pad;
+    g.rotate(a); g.rect(-E, -R, 2 * E * r.p, 2 * R); g.rotate(-a);
+  }
+  g.clip();
+}
 function drawLayer(g, L, T, assets, k, view){
-  if (L.hidden || T < L.start || T > L.end) return;
+  if (!shown(L, T)) return;
   const m = pose(L, T);
+  if (!m.shine) return paintLayer(g, L, m, T, assets, k, view, L.blend);
+  const own = borrow(g);
+  paintLayer(own, L, m, T, assets, k, view, "source-over");
+  // a slanted band of light crossing the layer, only where the layer has something
+  const M = own.getTransform().multiply(layerMatrix(m)), [w, h] = box(L), found = around(corners(M, -w / 2, -h / 2, w / 2, h / 2));
+  if (found) {
+    const [x0, y0, x1, y1] = found, half = Math.max(1, m.shine.width * (x1 - x0) / 2), x = x0 - half * 2 + (x1 - x0 + half * 4) * m.shine.at, y = (y0 + y1) / 2;
+    const light = own.createLinearGradient(x - half, y - half * .35, x + half, y + half * .35);
+    light.addColorStop(0, "rgba(255,255,255,0)"); light.addColorStop(.5, `rgba(255,255,255,${m.shine.strength})`); light.addColorStop(1, "rgba(255,255,255,0)");
+    own.setTransform(1, 0, 0, 1, 0, 0); own.globalCompositeOperation = "source-atop"; own.fillStyle = light; own.fillRect(0, 0, own.canvas.width, own.canvas.height);
+  }
+  stamp(g, own, L.blend);
+}
+function paintLayer(g, L, m, T, assets, k, view, blend){
   for (let c = 0; c < m.copies; c++) {
     g.save();
     g.translate(m.x + m.dx * c, m.y + m.dy * c); g.rotate(m.r * Math.PI / 180); g.scale(m.s * m.sx, m.s * m.sy); g.transform(...skew(m));
     g.globalAlpha = clamp(m.o, 0, 1);
-    g.globalCompositeOperation = L.blend;
+    g.globalCompositeOperation = blend;
+    for (const r of m.reveal) revealClip(g, L, r);
     // blur and shadow are in canvas pixels, so they are scaled with the output size
     if (m.filters.length) g.filter = m.filters.map(([n, v]) => `${n}(${n === "blur" ? v * k + "px" : n === "hue-rotate" ? v + "deg" : v})`).join(" ");
     if (m.glow) { g.shadowColor = L.fill === "none" ? L.strokeColor : colorAt(L, T); g.shadowBlur = m.glow * k; }
@@ -400,7 +476,7 @@ function render(canvas, p, assets, T, selected){
     else { g.beginPath(); g.ellipse(0, 0, p.particles === "snow" ? 4 : 8, 4, 0, 0, 7); g.fill(); }
     g.restore();
   }
-  for (const L of p.layers) drawLayer(g, L, T, assets, k, [-W / 2, -H / 2, W / 2, H / 2]);
+  drawList(g, p.layers, T, assets, k, [-W / 2, -H / 2, W / 2, H / 2]);
   for (const one of [].concat(selected || [])) if (T >= one.start && T <= one.end) {
     const M = layerMatrix(pose(one, T)), [w, h] = box(one);
     g.save(); g.strokeStyle = "#31f5ad"; g.lineWidth = 3; g.setLineDash([12, 8]);
