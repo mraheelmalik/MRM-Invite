@@ -44,6 +44,8 @@ button:disabled{opacity:.3}
 .modeSide{justify-content:flex-start;gap:2px;overflow-y:auto}.modeSide button{flex:1 1 0;min-height:30px}
 #status{position:absolute;left:8px;right:8px;top:52px;text-align:center;color:#31f5ad;font-size:12px;pointer-events:none;text-shadow:0 0 4px #000;z-index:9}
 #timeline{flex:0 1 150px;min-height:96px;overflow:hidden auto;position:relative;touch-action:pan-y}
+.flag{position:absolute;top:0;width:9px;height:14px;margin-left:-4px;background:#f2c76e;clip-path:polygon(0 0,100% 0,100% 60%,50% 100%,0 60%);pointer-events:none}
+#mark.on{color:#f2c76e}
 #timehead{position:sticky;top:0;z-index:5;background:#171a26;padding-bottom:2px}
 #ruler{height:14px;background-image:linear-gradient(90deg,#8a8fa8 1px,transparent 1px),linear-gradient(90deg,#555b75 1px,transparent 1px);background-repeat:repeat-x}
 #clock{width:max-content;margin:0 auto;background:#2b3045;border-radius:4px;padding:2px 8px;font-variant-numeric:tabular-nums}
@@ -246,7 +248,7 @@ svg{width:22px;height:22px;vertical-align:middle}
   <div class="transport">
     <button id="undo" data-icon="undo" aria-label="Undo"></button><button id="redo" data-icon="redo" aria-label="Redo"></button>
     <button id="toStart" data-icon="start" aria-label="Start"></button><button id="play" data-icon="play" aria-label="Play"></button><button id="toEnd" data-icon="end" aria-label="End"></button>
-    <button id="copy" data-icon="copy" aria-label="Duplicate layer"></button><button id="zoom" data-icon="zoom" aria-label="Zoom timeline"></button>
+    <button id="mark" data-icon="mark" aria-label="Add or remove bookmark"></button><button id="copy" data-icon="copy" aria-label="Duplicate layer"></button><button id="zoom" data-icon="zoom" aria-label="Zoom timeline"></button>
   </div>
   <div id="timeline"><div id="timehead"><div id="ruler"></div><div id="clock"></div></div><div id="tracks"></div></div>
   <div id="line"></div>

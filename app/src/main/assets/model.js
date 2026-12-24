@@ -179,7 +179,7 @@ const musicGain = (p, t) => clamp(p.vol * (p.fadeIn ? clamp(t / p.fadeIn, 0, 1) 
 
 function newProject(o = {}){
   return {name:"New Project", ratio:"9:16", res:720, fps:30, duration:8, bg:"gradient", bg1:"#2a0f1d", bg2:"#6e2440",
-    particles:"none", particleColor:"#f2c76e", music:"", musicSpeed:1, vol:1, fadeIn:0, fadeOut:0, musicStart:0, layers:[], ...o};
+    particles:"none", particleColor:"#f2c76e", music:"", musicSpeed:1, vol:1, fadeIn:0, fadeOut:0, musicStart:0, marks:[], layers:[], ...o};
 }
 const TEMPLATES = {wedding:"Wedding", birthday:"Birthday", mehndi:"Mehndi"};
 function template(kind){
@@ -219,6 +219,10 @@ function sanitize(s, rawAssets){
     bg1:color(s.bg1, base.bg1), bg2:color(s.bg2, base.bg2), particles:one(s.particles, PARTICLES, "none"),
     particleColor:color(s.particleColor, base.particleColor), music:assets[s.music]?.startsWith("data:audio/") ? s.music : "",
     vol:num(s.vol, 0, 1, 1), fadeIn:num(s.fadeIn, 0, 10, 0), fadeOut:num(s.fadeOut, 0, 10, 0), musicStart:num(s.musicStart, 0, 600, 0), musicSpeed:num(s.musicSpeed, .25, 4, 1)});
+  // bookmarks: a list, or "1,2.5" when read from XML
+  p.marks = [...new Set((Array.isArray(s.marks) ? s.marks : String(s.marks ?? "").split(","))
+    .filter(v => v !== "" && v !== null && Number.isFinite(+v)).map(v => +(+v).toFixed(2)).filter(v => v >= 0 && v <= duration))]
+    .sort((a, b) => a - b).slice(0, 50);
   const keys = (src, min, max, def) => ({v:num(src?.v, min, max, def), k:(Array.isArray(src?.k) ? src.k : []).slice(0, 200)
     .filter(k => k && Number.isFinite(+k.t) && Number.isFinite(+k.v))
     .map(k => ({t:clamp(+k.t, 0, 60), v:clamp(+k.v, min, max), h:bool(k.h),

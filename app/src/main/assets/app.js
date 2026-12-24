@@ -24,6 +24,7 @@ const button = (label, onclick, props = {}) => h("button", {type:"button", textC
 
 /* ---------- icons (our own, drawn as SVG paths) ---------- */
 const ICONS = {
+  mark:"M6 3h12v18l-6-4-6 4z",
   align:"M4 3v18M8 7h12v3H8zM8 14h8v3H8z",
   group:"M4 4h7v7H4zM13 13h7v7h-7zM15 4h5v5M9 20H4v-5", ungroup:"M3 3h8v8H3zM13 13h8v8h-8zM14 10l6-6M10 14l-6 6",
   back:"M19 12H5M11 6l-6 6 6 6", close:"M6 6l12 12M18 6L6 18", plus:"M12 5v14M5 12h14", more:"M5 12h.01M12 12h.01M19 12h.01",
@@ -248,6 +249,11 @@ function positions(){
   const x = mid - T * pps;
   $("ruler").style.backgroundSize = `${pps}px 14px, ${pps / 10}px 6px`;
   $("ruler").style.backgroundPosition = `${x}px 0, ${x}px 0`;
+  // bookmarks belong to the whole project, so they are not shown inside a group
+  const marks = marksShown();
+  $("timehead").querySelectorAll(".flag").forEach(f => f.remove());
+  for (const t of marks) { const flag = h("i", {className:"flag"}); flag.style.left = mid + (t - T) * pps + "px"; $("timehead").append(flag); }
+  $("mark").disabled = !!path.length; $("mark").classList.toggle("on", marks.some(t => Math.abs(t - T) < .1));
   $("line").style.top = $("timeline").offsetTop + "px"; $("line").style.height = $("timeline").offsetHeight + "px";
   for (const clip of $("tracks").querySelectorAll(".clip")) {
     const L = P.layers.find(l => l.id === clip.dataset.id), start = L ? L.start : 0, end = L ? L.end : P.duration;
@@ -278,6 +284,22 @@ function timeline(){
   $("tracks").replaceChildren(...rows);
   positions();
 }
+const marksShown = () => path.length ? [] : (P.marks || []).filter(t => t <= P.duration);
+function toggleMark(){
+  if (path.length) return;
+  pause();
+  const near = P.marks.find(t => Math.abs(t - T) < .1);
+  if (near === undefined && P.marks.length >= 50) return status("A project can have 50 bookmarks.");
+  P.marks = near === undefined ? [...P.marks, +T.toFixed(2)].sort((a, b) => a - b) : P.marks.filter(t => t !== near);
+  commit(); refresh();
+}
+// The nearest bookmark, layer edge or end of the card within a finger's width of any of the given times.
+function snap(times, skip, extra = []){
+  const to = [0, P.duration, ...marksShown(), ...extra, ...P.layers.filter(l => l.id !== skip).flatMap(l => [l.start, l.end])];
+  let best = 0, near = 8 / pps;
+  for (const t of times) for (const s of to) if (Math.abs(s - t) < near) { near = Math.abs(s - t); best = s - t; }
+  return best;
+}
 const touches = new Map();
 let drag = null, holdTimer = 0;
 $("timeline").onpointerdown = e => {
@@ -307,16 +329,22 @@ $("timeline").onpointermove = e => {
   if (Math.abs(dx) < 4 && !drag.moved) return;
   drag.moved = true; clearTimeout(holdTimer);
   const dt = dx / pps, {L, start, end} = drag, round = v => Math.round(v * 20) / 20;
-  if (drag.mode === "scrub") return setTime(drag.T - dt);
+  if (drag.mode === "scrub") {
+    const t = drag.T - dt, stick = marksShown().find(m => Math.abs(m - t) < 6 / pps);
+    return setTime(stick ?? t);
+  }
   if (drag.mode === "l") {
     if (L.type === "video") drag.trim ??= L.trimIn;
-    L.start = clamp(round(start + dt), 0, end - .1);
+    L.start = clamp(+(round(start + dt) + snap([round(start + dt)], L.id, [T])).toFixed(2), 0, end - .1);
     if (L.type === "video") { const moved = L.start - start; L.trimIn = +clamp(drag.trim + (moved > 0 ? sourceAt({...L, trimIn:0}, moved) : moved * speedAt(L, 0)), 0, 3600).toFixed(3); }
     // what is inside a group stays where it is in time
     (L.children || []).forEach((c, i) => { c.start = +(drag.inner[i][0] - (L.start - start)).toFixed(2); c.end = +(drag.inner[i][1] - (L.start - start)).toFixed(2); });
   }
-  else if (drag.mode === "r") L.end = clamp(round(end + dt), start + .1, P.duration);
-  else { L.start = clamp(round(start + dt), 0, P.duration - (end - start)); L.end = +(L.start + end - start).toFixed(2); }
+  else if (drag.mode === "r") L.end = clamp(+(round(end + dt) + snap([round(end + dt)], L.id, [T])).toFixed(2), start + .1, P.duration);
+  else {
+    const at = round(start + dt);
+    L.start = clamp(+(at + snap([at, at + end - start], L.id, [T])).toFixed(2), 0, P.duration - (end - start)); L.end = +(L.start + end - start).toFixed(2);
+  }
   draw();
 };
 $("timeline").onpointerup = $("timeline").onpointercancel = e => {
@@ -2033,8 +2061,10 @@ $("title").onchange = e => {
 $("settings").onclick = settingsSheet; $("export").onclick = exportSheet;
 $("play").onclick = play; $("viewPlay").onclick = play;
 $("viewReplay").onclick = () => { pause(); T = 0; audio.currentTime = 0; play(); };
-$("toStart").onclick = () => { pause(); setTime(0); renderDock(); };
-$("toEnd").onclick = () => { pause(); setTime(P.duration); renderDock(); };
+// The end buttons stop at bookmarks on the way.
+$("toStart").onclick = () => { pause(); setTime([...marksShown()].reverse().find(t => t < T - .05) ?? 0); renderDock(); };
+$("toEnd").onclick = () => { pause(); setTime(marksShown().find(t => t > T + .05) ?? P.duration); renderDock(); };
+$("mark").onclick = toggleMark;
 $("undo").onclick = () => travel(undoStack, redoStack);
 $("redo").onclick = () => travel(redoStack, undoStack);
 $("copy").onclick = () => { const L = layer(); if (!L) return pasteLayer(); act(() => {
