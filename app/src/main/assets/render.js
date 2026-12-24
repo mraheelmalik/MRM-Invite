@@ -446,7 +446,10 @@ function area(L, T){
 const buffers = {};
 function groupPicture(L, m, T, assets, k, view){
   const parts = inside(() => L.children.map(c => area(c, T - L.start))).filter(Boolean);
-  const content = around(parts.flatMap(([a, b, c, d]) => [[a, b], [c, d]]));
+  // linked layers inside this still group are moved by the camera: the same move, seen from inside the group
+  let Q = null, spot = null;
+  if (held && anyFollows(L.children, held.spot)) { const G = layerMatrix(m); spot = held.spot; Q = G.inverse().multiply(held.M).multiply(G); }
+  const content = around(parts.flatMap(([a, b, c, d]) => [[a, b], [c, d], ...(Q ? corners(Q, a, b, c, d) : [])]));
   if (!content) return null;
   // the part of the group's own space that the picture can show
   const seen = [];
@@ -466,7 +469,18 @@ function groupPicture(L, m, T, assets, k, view){
   c.width = Math.max(1, Math.ceil(w * res)); c.height = Math.max(1, Math.ceil(h * res));
   const g = c.getContext("2d");
   g.setTransform(res, 0, 0, res, -x0 * res, -y0 * res);
-  inside(() => drawList(g, L.children, T - L.start, assets, res, [x0, y0, x1, y1]));
+  const window_ = [x0, y0, x1, y1], outer = held;
+  const place = Q && ((cv, child, fn) => {
+    const moved = follows(child, spot);
+    held = moved ? null : {spot, M:Q};
+    cv.save();
+    if (moved) cv.transform(Q.a, Q.b, Q.c, Q.d, Q.e, Q.f);
+    fn(moved ? around(corners(Q.inverse(), ...window_)) || window_ : window_);
+    cv.restore();
+  });
+  held = null;
+  inside(() => drawList(g, L.children, T - L.start, assets, res, window_, place));
+  held = outer;
   return [c, x0, y0, c.width / res, c.height / res];
 }
 // Spare canvases the size of the one being drawn on, for work that must be combined in one step.
@@ -672,9 +686,9 @@ function render(canvas, p, assets, T, selected){
   g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, cw, ch);
   g.setTransform(k, 0, 0, k, cw / 2, ch / 2);
   // the camera moves the whole scene, background and particles included
-  const still = !!cameraOf(p, T) && linking(p);
+  const still = linking(p, cameraOf(p, T));
   // background and particles stand still while the camera holds only the linked layers
-  const cam = aim(p, T, still ? {} : null), back = cam.inverse(), edge = [-W / 2, -H / 2, W / 2, H / 2];
+  const cam = aim(p, T, still ? {links:[]} : null), back = cam.inverse(), edge = [-W / 2, -H / 2, W / 2, H / 2];
   const view = around(corners(back, ...edge)) || edge;
   g.save(); g.transform(cam.a, cam.b, cam.c, cam.d, cam.e, cam.f);
   if (p.bg !== "none") {
@@ -695,11 +709,13 @@ function render(canvas, p, assets, T, selected){
       }
   }
   // with linked layers each one is placed either under the camera or on the still card
+  const spot = cameraOf(p, T);
   const place = still && ((c, L, fn) => {
+    held = follows(L, spot) ? null : {spot, M:cameraMatrix(p, T)};
     const M = aim(p, T, L);
     c.save(); c.transform(M.a, M.b, M.c, M.d, M.e, M.f);
     fn(around(corners(M.inverse(), ...edge)) || edge);
-    c.restore();
+    c.restore(); held = null;
   });
   drawList(g, p.layers.filter(L => L.type !== "camera"), T, assets, k, view, place);
   for (const one of [].concat(selected || [])) if (one.type !== "camera" && T >= one.start && T <= one.end) {
@@ -725,14 +741,19 @@ function cameraMatrix(p, T){
   if (!L) return new DOMMatrix();
   const m = pose(L, T);
   // skew is held short of the angle at which the picture would collapse into a line
-  const lean = v => Math.tan(-clamp(v, -44, 44) * Math.PI / 180);
-  return new DOMMatrix().scale(m.s * m.sx || .001, m.s * m.sy || .001).multiply(new DOMMatrix([1, lean(m.ky), lean(m.kx), 1, 0, 0])).rotate(-m.r).translate(-m.x, -m.y);
+  let lx = Math.tan(-clamp(m.kx, -80, 80) * Math.PI / 180), ly = Math.tan(-clamp(m.ky, -80, 80) * Math.PI / 180);
+  if (lx * ly > .9) { const ease = Math.sqrt(.9 / (lx * ly)); lx *= ease; ly *= ease; }
+  return new DOMMatrix().scale(m.s * m.sx || .001, m.s * m.sy || .001).multiply(new DOMMatrix([1, ly, lx, 1, 0, 0])).rotate(-m.r).translate(-m.x, -m.y);
 }
-// Once any layer is linked, the camera moves only the linked ones; with none linked it moves everything.
-const linking = p => p.layers.some(l => l.type !== "camera" && l.linked);
+// Once any layer is linked to a camera, it moves only those; with none linked it moves everything.
+const follows = (l, spot) => l.links.includes(spot.id) || l.links.includes("*");
+const anyFollows = (list, spot) => list.some(l => l.type !== "camera" && (follows(l, spot) || !!l.children && anyFollows(l.children, spot)));
+const linking = (p, spot) => !!spot && anyFollows(p.layers, spot);
+// While a still layer is drawn: the camera, in its coordinates, for linked layers inside it.
+let held = null;
 // Sets the eye for one layer and gives the camera's matrix as it applies to that layer.
 function aim(p, T, L){
-  const spot = cameraOf(p, T), moved = spot && !(L && L.type !== "camera" && !L.linked && linking(p));
+  const spot = cameraOf(p, T), moved = spot && !(L && L.type !== "camera" && linking(p, spot) && !follows(L, spot));
   const lens = moved ? pose(spot, T) : null;
   eye.x = lens ? lens.x : 0; eye.y = lens ? lens.y : 0;
   return moved ? cameraMatrix(p, T) : new DOMMatrix();

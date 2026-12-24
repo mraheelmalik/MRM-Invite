@@ -428,7 +428,7 @@ function layerBar(L){
   const menu = () => sheet(h("h3", {textContent:L.name}), ...(camera ? [[L.hidden ? "Turn camera on" : "Turn camera off", act(() => L.hidden = !L.hidden)], ["Copy layer", () => copyLayer(L)]] : [
     ["Flip horizontally", act(() => L.flipX = !L.flipX)], ["Flip vertically", act(() => L.flipY = !L.flipY)],
     ["Fit to frame", act(() => toFrame(L, "fit"))], ["Fill frame", act(() => toFrame(L, "fill"))], ["Stretch to frame", act(() => toFrame(L, "stretch"))],
-    [L.linked ? "Unlink from camera" : "Link to camera", act(() => L.linked = !L.linked), !linking(P) && !P.layers.some(l => l.type === "camera")],
+    linkChoice(L),
     ["Select multiple", () => startMulti(L.id)], ["Copy layer", () => copyLayer(L)], ["Paste layer", pasteLayer, !layerClip], ["Paste style", act(() => pasteStyle(L)), !layerClip],
     ["Bring forward", swapWith(i + 1)], ["Send backward", swapWith(i - 1)], [L.hidden ? "Show layer" : "Hide layer", act(() => L.hidden = !L.hidden)]
   ]).map(([label, fn, off]) => button(label, () => { closeSheet(); fn(); }, {className:"big", disabled:!!off})));
@@ -438,17 +438,34 @@ function layerBar(L){
     iconButton("more", "More", menu));
 }
 // Sizes a layer against the whole picture and puts it in the middle.
+const cameras = () => P.layers.filter(l => l.type === "camera");
+const setLink = (l, cam, on) => {
+  const others = l.links.includes("*") ? cameras().map(c => c.id) : l.links;
+  l.links = [...others.filter(id => id !== cam.id), ...(on ? [cam.id] : [])];
+};
+function linkChoice(L){
+  const cam = cameraOf(P, T) || cameras()[0];
+  if (!cam) return ["Link to camera", () => {}, true];
+  const on = follows(L, cam), name = cameras().length > 1 ? cam.name : "camera";
+  return [(on ? "Unlink from " : "Link to ") + name, act(() => setLink(L, cam, !on))];
+}
+// A copied camera moves the same layers as the one it was copied from.
+const copyLinks = (from, to) => allLayers(P.layers).forEach(l => { if (l.links.includes(from) && !l.links.includes(to)) l.links = [...l.links, to]; });
 function linkSheet(){
-  const list = [...P.layers].reverse().filter(l => l.type !== "camera");
+  const cam = layer();
+  if (cam?.type !== "camera") return closeSheet();
   const change = fn => { act(fn)(); linkSheet(); };
-  const rows = list.map(l => {
-    const tick = h("input", {type:"checkbox", checked:!!l.linked, onchange:() => change(() => l.linked = tick.checked)});
-    return h("label", {className:"linkrow"}, tick, h("span", {dir:"auto", textContent:l.type === "text" ? l.text : l.name}));
+  // layers inside groups can be linked by themselves; a linked group takes everything in it along
+  const rows = (list, depth_, taken) => [...list].reverse().filter(l => l.type !== "camera").flatMap(l => {
+    const tick = h("input", {type:"checkbox", checked:taken || follows(l, cam), disabled:taken, onchange:() => change(() => setLink(l, cam, tick.checked))});
+    const row_ = h("label", {className:"linkrow"}, tick, h("span", {dir:"auto", textContent:l.type === "text" ? l.text : l.name}));
+    row_.style.paddingInlineStart = depth_ * 24 + 2 + "px";
+    return [row_, ...(l.children ? rows(l.children, depth_ + 1, taken || follows(l, cam)) : [])];
   });
-  sheet(h("h3", {textContent:"Camera moves"}),
-    h("small", {textContent:"Tick the layers the camera should move. The others, and the background, stay still. With nothing ticked the camera moves everything."}),
-    h("div", {className:"links"}, ...rows),
-    button("Everything (untick all)", () => change(() => list.forEach(l => l.linked = false)), {className:"big"}),
+  sheet(h("h3", {textContent:(cameras().length > 1 ? cam.name : "Camera") + " moves"}),
+    h("small", {textContent:"Tick the layers this camera should move. The others, and the background, stay still. With nothing ticked it moves everything."}),
+    h("div", {className:"links"}, ...rows(P.layers, 0, false)),
+    button("Everything (untick all)", () => change(() => allLayers(P.layers).forEach(l => setLink(l, cam, false))), {className:"big"}),
     button("Done", closeSheet, {className:"big go"}));
 }
 function toFrame(L, how){
@@ -469,7 +486,9 @@ function pasteLayer(){
   act(() => {
     const L = JSON.parse(JSON.stringify(layerClip.layer)), len = L.end - L.start;
     Object.assign(assets, layerClip.assets);
-    L.id = uid(); L.start = +clamp(T, 0, Math.max(0, P.duration - .1)).toFixed(2); L.end = +Math.min(P.duration, L.start + len).toFixed(2);
+    const was = L.id;
+    L.id = uid(); if (L.type === "camera") copyLinks(was, L.id);
+    L.start = +clamp(T, 0, Math.max(0, P.duration - .1)).toFixed(2); L.end = +Math.min(P.duration, L.start + len).toFixed(2);
     P.layers.push(L); sel = L.id; dock = "";
   })();
 }
@@ -495,7 +514,7 @@ function layerTools(parent, L){
   if (L.type === "camera") return row("main",
     tool("move", "Move & Transform", () => open_("Move & Transform")),
     tool("fx", "Effects", () => open_("Effects")),
-    tool("link2", linking(P) ? `Linked layers: ${P.layers.filter(l => l.type !== "camera" && l.linked).length}` : "Moves: everything", linkSheet));
+    tool("link2", linking(P, L) ? `Linked layers: ${allLayers(P.layers).filter(l => l.type !== "camera" && follows(l, L)).length}` : "Moves: everything", linkSheet));
   row("main",
     L.type === "group" ? tool("group", "Edit Group", () => enterGroup(L)) : L.type === "video" ? tool("media", "Video", () => open_("Video")) : tool("fill", "Color & Fill", () => open_("Color & Fill")),
     tool("border", "Border & Shadow", () => open_("Border & Shadow")),
@@ -687,7 +706,7 @@ function makeGroup(){
       for (const [p, c] of [[L.x, cx], [L.y, cy]]) { p.v -= c; p.k.forEach(k => k.v -= c); }
       L.start = +(L.start - start).toFixed(2); L.end = +(L.end - start).toFixed(2);
     }
-    const G = newLayer("group", {linked:list.some(l => l.linked), name:"Group " + (P.layers.filter(l => l.type === "group").length + 1), start, end, children:list,
+    const G = newLayer("group", {name:"Group " + (P.layers.filter(l => l.type === "group").length + 1), start, end, children:list,
       w:clamp(Math.round(x1 - x0), 4, 2000), h:clamp(Math.round(y1 - y0), 4, 2000), x:prop(cx), y:prop(cy)});
     P.layers = P.layers.filter(l => !multi.has(l.id));
     P.layers.splice(at, 0, G);
@@ -772,7 +791,7 @@ function ungroup(G){
   const order = G.children.some(c => c.mask !== "none") ? G.children : G.children.map(c => [c, value(c.z, -c.start)]).sort((a, b) => b[1] - a[1]).map(x => x[0]);
   const tilted = l => ["rx","ry"].some(n => l[n].v || l[n].k.length);
   for (const L of order) {
-    L.linked = G.linked;
+    L.links = [...new Set([...G.links, ...L.links])];
     // a layer already turned in 3D inside a turned group cannot take both turns itself, so it keeps the group's around it
     if (tilted(G) && tilted(L)) {
       const own = JSON.parse(JSON.stringify(G));
@@ -1789,7 +1808,7 @@ function snapDrag(layers){
   guides = [];
   if (!boxes.length) return;
   const [W, H] = stageSize(P), moving = new Set(layers.map(l => l.id));
-  const held = cameraOf(P, T) && linking(P), alike = l => !held || !!l.linked === !!layers[0].linked;
+  const spot = cameraOf(P, T), apart = linking(P, spot), alike = l => !apart || follows(l, spot) === follows(layers[0], spot);
   const others = P.layers.filter(l => !moving.has(l.id) && alike(l) && l.type !== "camera" && !l.hidden && T >= l.start && T <= l.end).map(l => boundsOf(l).box).filter(Boolean);
   for (const axis of [0, 1]) {
     const low = Math.min(...boxes.map(b => b.box[axis])), high = Math.max(...boxes.map(b => b.box[axis + 2])), half = [W, H][axis] / 2;
@@ -2335,6 +2354,7 @@ $("undo").onclick = () => travel(undoStack, redoStack);
 $("redo").onclick = () => travel(redoStack, undoStack);
 $("copy").onclick = () => { const L = layer(); if (!L) return pasteLayer(); act(() => {
   const c = JSON.parse(JSON.stringify(L)); c.id = uid(); P.layers.splice(P.layers.indexOf(L) + 1, 0, c); sel = c.id;
+  if (c.type === "camera") copyLinks(L.id, c.id);
 })(); };
 $("zoom").onclick = () => { pps = pps >= 120 ? 30 : pps * 2; timeline(); };
 $("fab").onclick = () => open_("add");

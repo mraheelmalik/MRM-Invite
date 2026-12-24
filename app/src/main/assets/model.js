@@ -128,7 +128,7 @@ function addKey(p, t, v, curve = CURVES.Smooth){
 /* ---------- layers, presets, templates ---------- */
 function newLayer(type, extra = {}){
   const L = {id:uid(), type, name:type, hidden:false, start:0, end:8, text:"Your text", font:"serif", size:64, bold:false, italic:false, align:"center",
-    shape:"square", w:240, h:240, asset:"", fill:"solid", color:"#ffffff", color2:"#f2c76e", alpha:1, gtype:"linear", gx1:0, gy1:-.5, gx2:0, gy2:.5, speed:1, trimIn:0, vol:1, srcLen:0, morph:[], mids:[], mask:"none", media:"", tinted:false, linked:false,
+    shape:"square", w:240, h:240, asset:"", fill:"solid", color:"#ffffff", color2:"#f2c76e", alpha:1, gtype:"linear", gx1:0, gy1:-.5, gx2:0, gy2:.5, speed:1, trimIn:0, vol:1, srcLen:0, morph:[], mids:[], mask:"none", media:"", tinted:false, links:[],
     stroke:0, strokeColor:"#f2c76e", cap:"round", join:"round", dash:"solid", strokeAlign:"center", startHead:"none", endHead:"none",
     shadow:12, shadowOn:false, shadowColor:"#000000", shadowAlpha:.8, shx:0, shy:6, flipX:false, flipY:false, blend:"source-over", fx:[]};
   for (const k in TRANSFORM) L[k] = prop(TRANSFORM[k][3]);
@@ -248,7 +248,9 @@ function sanitize(s, rawAssets){
       font:one(l.font, FONTS, "serif"), size:num(l.size, 10, 300, 64), bold:bool(l.bold), italic:bool(l.italic),
       shape:one(l.shape, [...SHAPES, ...OPEN_SHAPES, "path", ...Object.keys(ELEMENTS)], "square"), align:one(l.align, ALIGNS, "center"), w:num(l.w, 4, 2000, 240), h:num(l.h, 4, 2000, 240),
       asset:assets[l.asset]?.startsWith(l.type === "video" ? "data:video/" : "data:image/") ? l.asset : "",
-      speed:num(l.speed, .1, 4, 1), trimIn:num(l.trimIn, 0, 3600, 0), vol:num(l.vol, 0, 1, 1), srcLen:num(l.srcLen, 0, 3600, 0), fill:one(l.fill, [...FILLS, "media"], "solid"), alpha:num(l.alpha, 0, 1, 1), tinted:bool(l.tinted), linked:bool(l.linked),
+      speed:num(l.speed, .1, 4, 1), trimIn:num(l.trimIn, 0, 3600, 0), vol:num(l.vol, 0, 1, 1), srcLen:num(l.srcLen, 0, 3600, 0), fill:one(l.fill, [...FILLS, "media"], "solid"), alpha:num(l.alpha, 0, 1, 1), tinted:bool(l.tinted),
+      // ids of the cameras that move this layer; "*" (also what older files meant by "linked") is every camera
+      links:bool(l.linked) ? ["*"] : [...new Set((Array.isArray(l.links) ? l.links : String(l.links ?? "").split(",")).filter(v => /^(\*|i[a-z0-9]{1,30})$/.test(v)))].slice(0, 20),
       media:assets[l.media]?.startsWith("data:image/") ? l.media : "", gtype:one(l.gtype, ["linear","radial","sweep"], "linear"),
       color:color(l.color, "#ffffff"), color2:color(l.color2, "#f2c76e"),
       stroke:num(l.stroke, 0, 40, 0), strokeColor:color(l.strokeColor, "#f2c76e"), shadow:num(l.shadow, 0, 60, 0),
@@ -370,7 +372,7 @@ function toTmrm(p, assets){
   const write = (parent, L) => {
     const {text, fx, colorKeys, ramp, children, path, mids, morph, ...plain} = L;
     for (const n in TRANSFORM) delete plain[n];
-    const le = el(parent, "layer", {...plain, mids:JSON.stringify(mids), ...(path && {path:JSON.stringify(path), morph:JSON.stringify(morph)})});
+    const le = el(parent, "layer", {...plain, mids:JSON.stringify(mids), links:plain.links.join(","), ...(path && {path:JSON.stringify(path), morph:JSON.stringify(morph)})});
     el(le, "text").textContent = clean(text);
     for (const n in TRANSFORM) prop_(le, n, L[n]);
     prop_(le, "colorKeys", L.colorKeys);
