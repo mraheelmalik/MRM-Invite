@@ -1977,7 +1977,9 @@ async function exportPicture(type, action){
 // The list stays on this phone: it is never written into the card or an exported file.
 const guestKey = () => "guests:" + draftId;
 function guestList(){
-  try { const s = JSON.parse(localStorage.getItem(guestKey())); return {names:String(s?.names || ""), sent:Array.isArray(s?.sent) ? s.sent : []}; } catch (e) { return {names:"", sent:[]}; }
+  let s;
+  try { s = JSON.parse(localStorage.getItem(guestKey())); } catch (e) {}
+  return {names:String(s?.names || ""), sent:Array.isArray(s?.sent) ? s.sent : [], code:String(s?.code ?? "92")};
 }
 const saveGuests = s => { try { localStorage.setItem(guestKey(), JSON.stringify(s)); } catch (e) {} };
 const GUEST = "{name}";
@@ -1995,38 +1997,100 @@ function cardFor(name){
   fill(copy.layers);
   return copy;
 }
-async function sendGuest(name, format){
+// The guests in the box, one for each line, without repeats.
+const guestsIn = text => [...new Map(text.split("\n").map(guestOf).filter(g => g.name).map(g => [keyOf(g), g])).values()].slice(0, 500);
+const keyOf = g => g.phone ? g.name + "|" + g.phone : g.name;
+// Makes this guest's card and hands it on: into their WhatsApp chat if there is a number.
+async function sendGuest(guest, format){
+  const name = guest.name, number = guest.phone ? waNumber(guest.phone, guestList().code) : "", action = number ? "wa:" + number : "share";
   const card_ = cardFor(name), title = fileName("").trim() + " - " + (name.replace(/[^\p{L}\p{M}\p{N} _-]/gu, "").trim().slice(0, 40) || "guest");
   if (format === ".mrm") {
     const blob = new Blob([toMrm(card_, assets)], {type:"application/octet-stream"});
     if (blob.size > MAX_FILE) return status("File is larger than 80 MB. Use smaller images or music.");
-    await deliver(blob, title + ".mrm", "share");
+    await deliver(blob, title + ".mrm", action);
   } else {
     // the moment when everything has arrived: the playhead, or the last moment if it is at the start
     const canvas = document.createElement("canvas");
     render(canvas, {...card_, res:Math.max(1080, P.res)}, assets, T > 0 ? Math.min(T, P.duration - .001) : P.duration - .001);
     const blob = await new Promise(done => canvas.toBlob(done, "image/jpeg", .94));
     if (!blob) return status("This phone could not make the picture.");
-    await deliver(blob, title + ".jpg", "share");
+    await deliver(blob, title + ".jpg", action);
   }
-  const s = guestList(); if (!s.sent.includes(name)) s.sent.push(name); saveGuests(s);
+  const s = guestList(); if (!s.sent.includes(keyOf(guest))) s.sent.push(keyOf(guest)); saveGuests(s);
+  return true;
 }
-let guestFormat = "Picture";
-function guestSheet(){
-  const saved = guestList(), names = () => [...new Set(area.value.split("\n").map(v => v.trim().slice(0, 80)).filter(Boolean))].slice(0, 500);
-  const area = h("textarea", {dir:"auto", rows:5, value:saved.names, placeholder:"One name on each line", oninput:() => { saveGuests({...guestList(), names:area.value}); list(); }});
-  area.setAttribute("aria-label", "Guest names");
-  const rows = h("div", {className:"guests"});
-  const list = () => {
-    const sent = guestList().sent;
-    rows.replaceChildren(...names().map(name => h("div", {className:"guest"}, h("span", {dir:"auto", textContent:name}),
-      button(sent.includes(name) ? "✓ Again" : "Share", async () => { await sendGuest(name, guestFormat === "Picture" ? "picture" : ".mrm"); list(); }, {className:sent.includes(name) ? "done" : ""}))));
+/* Send to all: one guest after another. WhatsApp does not let another app press its send button,
+   so each chat is opened with the card ready, and the next one follows on coming back. */
+let queue = null, guestFormat = "Picture", autoNext = true;
+const waiting = () => guestsIn(guestList().names).filter(g => !guestList().sent.includes(keyOf(g)) && !queue?.skipped.has(keyOf(g)));
+function stopQueue(){ clearTimeout(queue?.timer); queue = null; }
+function queueSheet(countdown){
+  clearTimeout(queue.timer);
+  const left = waiting(), next = left[0];
+  if (!next) { stopQueue(); status("Every guest on the list has had their turn."); return guestSheet(); }
+  const all = guestsIn(guestList().names).length, hint = h("small", {textContent:countdown ? "Opening the next one…" : "Press send in WhatsApp, then come back here."});
+  const send = async () => {
+    const mine = queue;
+    if (!mine || mine.busy) return;
+    clearTimeout(mine.timer); mine.busy = true; mine.away = true;
+    const ok = await sendGuest(next, guestFormat === "Picture" ? "picture" : ".mrm");
+    mine.busy = false;
+    if (queue !== mine) return;
+    if (!ok) mine.skipped.add(keyOf(next));
+    // on the phone the next one waits for the return from WhatsApp
+    if (!native || !ok) queueSheet();
   };
+  sheet(h("h3", {textContent:`Send to all · ${all - left.length + 1} of ${all}`}),
+    h("p", {className:"next"}, h("b", {dir:"auto", textContent:next.name}), h("small", {textContent:next.phone ? "+" + waNumber(next.phone, guestList().code) : "No number: you choose the chat"})), hint,
+    button("Send to " + next.name, send, {className:"big go"}),
+    button("Skip", () => { queue.skipped.add(keyOf(next)); queueSheet(); }, {className:"big"}),
+    button("Stop", () => { stopQueue(); guestSheet(); }, {className:"big"}));
+  if (countdown) queue.timer = setTimeout(() => { if (queue && !$("shade").hidden) send(); }, 2500);
+}
+// Android calls this when the app is in front again.
+window.cameBack = () => {
+  if (!queue?.away || $("shade").hidden) return;
+  queue.away = false; queueSheet(autoNext);
+};
+function guestSheet(){
+  stopQueue();
+  const saved = guestList();
+  const area = h("textarea", {dir:"auto", rows:5, value:saved.names, placeholder:"One guest on each line:\nName, 0300 1234567", oninput:() => { saveGuests({...guestList(), names:area.value}); list(); }});
+  area.setAttribute("aria-label", "Guest names");
+  const rows = h("div", {className:"guests"}), count = h("small", {});
+  const list = () => {
+    const sent = guestList().sent, all = guestsIn(area.value);
+    count.textContent = all.length ? `${all.length} guests · ${all.filter(g => g.phone).length} with numbers` : "";
+    rows.replaceChildren(...all.map(g => h("div", {className:"guest"}, h("span", {dir:"auto", textContent:g.name}), h("small", {textContent:g.phone}),
+      button(sent.includes(keyOf(g)) ? "✓ Again" : "Share", async () => { await sendGuest(g, guestFormat === "Picture" ? "picture" : ".mrm"); list(); }, {className:sent.includes(keyOf(g)) ? "done" : ""}))));
+  };
+  const file = h("input", {type:"file", hidden:true, onchange:async () => {
+    const f = file.files[0]; file.value = "";
+    if (!f) return;
+    let found;
+    try { found = await readGuestFile(f); } catch (e) { return status(e.message === "old excel" ? "Save the old .xls file as .xlsx or CSV first." : "Could not read this list."); }
+    if (!found.length) return status("No names found in this file.");
+    const s = guestList(), had = guestsIn(s.names);
+    const merged = guestsIn([...had, ...found].map(g => g.phone ? g.name + ", " + g.phone : g.name).join("\n"));
+    saveGuests({...s, names:merged.map(g => g.phone ? g.name + ", " + g.phone : g.name).join("\n")});
+    guestSheet(); status(`${merged.length - had.length} guests added.`);
+  }});
+  const code = h("input", {type:"tel", value:saved.code, size:5, oninput:() => saveGuests({...guestList(), code:code.value})});
   const formats = h("div", {className:"chips"}, ...["Picture", ".mrm card"].map(f => button(f, () => { guestFormat = f; guestSheet(); }, {className:guestFormat === f ? "on" : ""})));
   const parts = [h("h3", {textContent:"Cards for guests"})];
   if (!hasGuestLine(P.layers)) parts.push(h("small", {textContent:`Put ${GUEST} in any text where the guest's name should be.`}),
     button("Add a name line", () => { closeSheet(); add("text", {name:"Guest name", text:GUEST, size:48, start:0, y:prop(520)}); status("Move the name line where you want it, then export again."); }, {className:"big"}));
-  else parts.push(formats, area, rows);
+  else {
+    parts.push(formats, button("Import list file (Excel, CSV, contacts)", () => file.click(), {className:"big"}), file, area, count);
+    field(parts.holder = h("div"), "Country code", code);
+    const auto = h("input", {type:"checkbox", checked:autoNext, onchange:() => autoNext = auto.checked});
+    field(parts.holder, "Open next by itself", auto);
+    parts.push(parts.holder, button("Send to all", () => {
+      queue = {skipped:new Set(), away:false, busy:false};
+      if (!waiting().length && guestsIn(area.value).length) saveGuests({...guestList(), sent:[]});
+      queueSheet();
+    }, {className:"big go"}), rows);
+  }
   parts.push(button("Done", closeSheet, {className:"big"}));
   sheet(...parts);
   list();

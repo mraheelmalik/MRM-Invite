@@ -99,6 +99,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         web.onResume();
+        web.evaluateJavascript("window.cameBack && cameBack()", null);
     }
 
     @SuppressWarnings("deprecation")
@@ -285,7 +286,7 @@ public class MainActivity extends Activity {
             }
         }
 
-        // action: "save", "share" or "video" (ask the user which of the two)
+        // action: "save", "share", "video" (ask which of the two) or "wa:<number>"
         @JavascriptInterface
         public void finishFile(String action, String mime) {
             if (outgoingStream == null) return;
@@ -299,7 +300,8 @@ public class MainActivity extends Activity {
             }
             File file = outgoing;
             runOnUiThread(() -> {
-                if ("save".equals(action)) save(file, mime);
+                if (action.startsWith("wa:")) whatsApp(file, mime, action.substring(3));
+                else if ("save".equals(action)) save(file, mime);
                 else if ("share".equals(action)) share(file, mime);
                 else new AlertDialog.Builder(MainActivity.this)
                         .setTitle("Video ready")
@@ -317,6 +319,29 @@ public class MainActivity extends Activity {
                 .setType(mime)
                 .putExtra(Intent.EXTRA_TITLE, file.getName());
         startActivityForResult(intent, SAVE_MRM);
+    }
+
+    // Opens one person's WhatsApp chat with the file ready to send; they press send themselves.
+    private void whatsApp(File file, String mime, String number) {
+        Uri uri = FileProvider.getUriForFile(this, "com.mrm.invite.files", file);
+        if (number.matches("[0-9]{8,15}")) {
+            for (String app : new String[]{"com.whatsapp", "com.whatsapp.w4b"}) {
+                Intent send = new Intent(Intent.ACTION_SEND)
+                        .setType(mime)
+                        .setPackage(app)
+                        .putExtra(Intent.EXTRA_STREAM, uri)
+                        .putExtra("jid", number + "@s.whatsapp.net")
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                try {
+                    startActivity(send);
+                    return;
+                } catch (android.content.ActivityNotFoundException e) {
+                    // try the other WhatsApp
+                }
+            }
+            toast("WhatsApp was not found");
+        }
+        share(file, mime);
     }
 
     private void share(File file, String mime) {
