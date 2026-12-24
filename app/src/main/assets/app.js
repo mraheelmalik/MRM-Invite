@@ -1905,7 +1905,7 @@ function bigVideo(source){
       awake(true);
       const length = Math.min(keep, total - from), show_ = p => note.textContent = `Preparing video… ${p}%`;
       let made = await shrinkFast(source, from, length, show_, gone);
-      if (!made && !gone()) made = await shrinkVideo(source, from, length, show_, gone);
+      if (!made && !gone()) made = await shrinkVideo(source, from, length, p => note.textContent = `Preparing video… ${p}%. Keep the app open.`, gone);
       if (gone()) return;
       closeSheet();
       if (made.blob.size > MAX_VIDEO) return status("The video is still too large. Choose a later start point.");
