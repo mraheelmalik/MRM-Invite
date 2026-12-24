@@ -1973,6 +1973,64 @@ async function exportPicture(type, action){
   if (!blob) return status("This phone could not make the picture.");
   return deliver(blob, fileName(type === "image/png" ? ".png" : ".jpg"), action);
 }
+/* ---------- one card per guest ---------- */
+// The list stays on this phone: it is never written into the card or an exported file.
+const guestKey = () => "guests:" + draftId;
+function guestList(){
+  try { const s = JSON.parse(localStorage.getItem(guestKey())); return {names:String(s?.names || ""), sent:Array.isArray(s?.sent) ? s.sent : []}; } catch (e) { return {names:"", sent:[]}; }
+}
+const saveGuests = s => { try { localStorage.setItem(guestKey(), JSON.stringify(s)); } catch (e) {} };
+const GUEST = "{name}";
+const hasGuestLine = list => list.some(l => l.type === "text" && l.text.includes(GUEST) || l.children && hasGuestLine(l.children));
+// A copy of the card with the guest's name written in. A long name is made smaller so that it fits.
+function cardFor(name){
+  const copy = JSON.parse(JSON.stringify(P)), [W] = stageSize(copy);
+  const fill = list => list.forEach(L => {
+    if (L.children) fill(L.children);
+    if (L.type !== "text" || !L.text.includes(GUEST)) return;
+    L.text = L.text.split(GUEST).join(name).slice(0, 300);
+    const wide = box(L)[0] * Math.abs(L.scale.v * L.sx.v);
+    if (wide > W - 40) L.size = Math.max(10, Math.floor(L.size * (W - 40) / wide));
+  });
+  fill(copy.layers);
+  return copy;
+}
+async function sendGuest(name, format){
+  const card_ = cardFor(name), title = fileName("").trim() + " - " + (name.replace(/[^\p{L}\p{M}\p{N} _-]/gu, "").trim().slice(0, 40) || "guest");
+  if (format === ".mrm") {
+    const blob = new Blob([toMrm(card_, assets)], {type:"application/octet-stream"});
+    if (blob.size > MAX_FILE) return status("File is larger than 80 MB. Use smaller images or music.");
+    await deliver(blob, title + ".mrm", "share");
+  } else {
+    // the moment when everything has arrived: the playhead, or the last moment if it is at the start
+    const canvas = document.createElement("canvas");
+    render(canvas, {...card_, res:Math.max(1080, P.res)}, assets, T > 0 ? Math.min(T, P.duration - .001) : P.duration - .001);
+    const blob = await new Promise(done => canvas.toBlob(done, "image/jpeg", .94));
+    if (!blob) return status("This phone could not make the picture.");
+    await deliver(blob, title + ".jpg", "share");
+  }
+  const s = guestList(); if (!s.sent.includes(name)) s.sent.push(name); saveGuests(s);
+}
+let guestFormat = "Picture";
+function guestSheet(){
+  const saved = guestList(), names = () => [...new Set(area.value.split("\n").map(v => v.trim().slice(0, 80)).filter(Boolean))].slice(0, 500);
+  const area = h("textarea", {dir:"auto", rows:5, value:saved.names, placeholder:"One name on each line", oninput:() => { saveGuests({...guestList(), names:area.value}); list(); }});
+  area.setAttribute("aria-label", "Guest names");
+  const rows = h("div", {className:"guests"});
+  const list = () => {
+    const sent = guestList().sent;
+    rows.replaceChildren(...names().map(name => h("div", {className:"guest"}, h("span", {dir:"auto", textContent:name}),
+      button(sent.includes(name) ? "✓ Again" : "Share", async () => { await sendGuest(name, guestFormat === "Picture" ? "picture" : ".mrm"); list(); }, {className:sent.includes(name) ? "done" : ""}))));
+  };
+  const formats = h("div", {className:"chips"}, ...["Picture", ".mrm card"].map(f => button(f, () => { guestFormat = f; guestSheet(); }, {className:guestFormat === f ? "on" : ""})));
+  const parts = [h("h3", {textContent:"Cards for guests"})];
+  if (!hasGuestLine(P.layers)) parts.push(h("small", {textContent:`Put ${GUEST} in any text where the guest's name should be.`}),
+    button("Add a name line", () => { closeSheet(); add("text", {name:"Guest name", text:GUEST, size:48, start:0, y:prop(520)}); status("Move the name line where you want it, then export again."); }, {className:"big"}));
+  else parts.push(formats, area, rows);
+  parts.push(button("Done", closeSheet, {className:"big"}));
+  sheet(...parts);
+  list();
+}
 function exportSheet(){
   pause(); leaveAll(); refresh(); saveDraft();
   const pick = (title, note, fn) => h("button", {className:"big", onclick:fn}, h("b", {textContent:title}), h("small", {textContent:note}));
@@ -1983,6 +2041,7 @@ function exportSheet(){
     pick(".mrm  —  Invitation", "Opens in MRM Invite to watch only. Your draft stays editable.", () => format(".mrm")),
     pick(".tmrm  —  Editable template", "XML project file. Anyone who imports it gets their own editable copy.", () => format(".tmrm")),
     pick("Video", "Plays without the app", () => { closeSheet(); exportVideo(); }),
+    pick("Cards for guests", "A card with each guest's own name", guestSheet),
     pick("Picture", "The frame you see now, as PNG or JPG", () => sheet(h("h3", {textContent:"Export picture"}),
       ...[["image/jpeg", "JPG", "Small file, good for WhatsApp"], ["image/png", "PNG", "Sharpest, larger file"]].flatMap(([type, label, note]) => [
         pick("Share " + label, note, () => exportPicture(type, "share")), pick("Save " + label, "Keep a copy on this phone", () => exportPicture(type, "save"))]))));
