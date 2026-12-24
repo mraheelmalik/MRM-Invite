@@ -35,6 +35,10 @@ public class MainActivity extends Activity {
     private File outgoing;
     private OutputStream outgoingStream;
     private volatile File pendingSave;
+    private volatile Uri lastPick;
+    private final Shrinker shrinker = new Shrinker();
+    private volatile String shrinkState = "idle";
+    private int shrinkRun;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -131,6 +135,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         if (request == PICK_MEDIA && mediaCallback != null) {
+            lastPick = result == RESULT_OK && data != null ? data.getData() : null;
             mediaCallback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, data));
             mediaCallback = null;
             return;
@@ -155,7 +160,83 @@ public class MainActivity extends Activity {
         }
     }
 
+    private File shrunk() {
+        File dir = new File(getCacheDir(), "shrink");
+        dir.mkdirs();
+        return new File(dir, "video.mp4");
+    }
+
+    private void stopShrink() {
+        shrinkRun++;
+        shrinker.cancel();
+        stopService(new Intent(this, WorkService.class));
+    }
+
+    private void startShrink(long fromMs, long toMs, int height, int bitrate) {
+        stopShrink();
+        int run = shrinkRun;
+        try {
+            Intent work = new Intent(this, WorkService.class);
+            if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(work);
+            else startService(work);
+        } catch (RuntimeException e) {
+            // it still works while the app stays open
+        }
+        shrinker.start(this, lastPick, fromMs, toMs, height, bitrate, shrunk(), ok -> {
+            shrinkState = ok ? "done:" + shrunk().length() : "failed";
+            stopService(new Intent(this, WorkService.class));
+        });
+        watchShrink(run);
+    }
+
+    private void watchShrink(int run) {
+        web.postDelayed(() -> {
+            if (run != shrinkRun || !shrinker.busy()) return;
+            shrinkState = "running:" + shrinker.progress();
+            watchShrink(run);
+        }, 300);
+    }
+
+    @Override
+    protected void onDestroy() {
+        stopShrink();
+        super.onDestroy();
+    }
+
     private class Bridge {
+        // Fast video preparing: works on the video chosen last, on the phone's own video chips.
+        @JavascriptInterface
+        public boolean shrinkVideo(double fromMs, double toMs, int height, int bitrate) {
+            if (lastPick == null) return false;
+            shrinkState = "running:0";
+            runOnUiThread(() -> startShrink((long) fromMs, (long) toMs, height, bitrate));
+            return true;
+        }
+
+        @JavascriptInterface
+        public String shrinkStatus() {
+            return shrinkState;
+        }
+
+        @JavascriptInterface
+        public void cancelShrink() {
+            runOnUiThread(MainActivity.this::stopShrink);
+        }
+
+        // the finished video, one piece at a time
+        @JavascriptInterface
+        public String readShrunk(int offset) {
+            try (java.io.RandomAccessFile file = new java.io.RandomAccessFile(shrunk(), "r")) {
+                int size = (int) Math.max(0, Math.min(384 * 1024, file.length() - offset));
+                byte[] piece = new byte[size];
+                file.seek(offset);
+                file.readFully(piece);
+                return Base64.encodeToString(piece, Base64.NO_WRAP);
+            } catch (IOException e) {
+                return "";
+            }
+        }
+
         @JavascriptInterface
         public String takePending() {
             String text = pendingOpen;

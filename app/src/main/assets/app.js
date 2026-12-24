@@ -1846,10 +1846,37 @@ async function shrinkVideo(source, from, seconds, note, stopped){
     return {blob:new Blob(chunks, {type:kind}), kind:kind.split("/")[1], seconds:kept};
   } finally { ctx.close(); }
 }
+// The phone's video chips cut and shrink the chosen file, far quicker than playing it through.
+// Resolves to null if this phone cannot, and the slower way is then used.
+async function shrinkFast(source, from, seconds, note, stopped){
+  if (!native?.shrinkVideo) return null;
+  const w = source.videoWidth, hh = source.videoHeight;
+  const scale = Math.min(1, (seconds <= 30 ? 1920 : 1280) / Math.max(w, hh));
+  // always a touch smaller than the original, so that it is encoded again at our bitrate
+  let height = Math.floor(hh * scale / 2) * 2;
+  if (height >= hh) height = Math.max(2, Math.floor((hh - 2) / 2) * 2);
+  const bits = Math.round(Math.min(10e6, MAX_VIDEO * 8 * .7 / seconds));
+  if (!native.shrinkVideo(Math.round(from * 1000), Math.round((from + seconds) * 1000), height, bits)) return null;
+  let state;
+  while ((state = native.shrinkStatus()).startsWith("running:")) {
+    if (stopped()) { native.cancelShrink(); return null; }
+    note(+state.slice(8));
+    await new Promise(ok => setTimeout(ok, 300));
+  }
+  const size = state.startsWith("done:") ? +state.slice(5) : 0;
+  if (!size || size > MAX_VIDEO) return null;
+  const pieces = [];
+  for (let at = 0; at < size;) {
+    const text = atob(native.readShrunk(at));
+    if (!text) return null;
+    pieces.push(Uint8Array.from(text, c => c.charCodeAt(0))); at += text.length;
+  }
+  return {blob:new Blob(pieces, {type:"video/mp4"}), kind:"mp4", seconds};
+}
 function bigVideo(source){
   const total = source.duration, most = Math.min(120, total);
   let from = 0, busy = false, cancelled = false, keep = Math.min(most, Math.max(1, Math.ceil(P.duration - T)));
-  const note = h("small", {textContent:`It is ${Math.round(total)} s long. Preparing takes as long as the part you keep, and a shorter part keeps better quality. Keep the app open while it is prepared.`});
+  const note = h("small", {textContent:`It is ${Math.round(total)} s long. ${native?.shrinkVideo ? "A shorter part is quicker and keeps better quality. You may use other apps while it is prepared." : "Preparing takes as long as the part you keep, and a shorter part keeps better quality. Keep the app open while it is prepared."}`});
   const form = h("div", {}, h("h3", {textContent:"Large video"}), note);
   if (total > most) field(form, "Start at second", h("input", {type:"number", min:0, max:Math.floor(total - 1), value:0, oninput:e => from = clamp(+e.target.value || 0, 0, total - 1)}));
   field(form, "Seconds to keep", h("input", {type:"number", min:1, max:Math.floor(most), value:Math.round(keep), oninput:e => keep = clamp(+e.target.value || 1, 1, most)}));
@@ -1859,7 +1886,9 @@ function bigVideo(source){
     const gone = () => cancelled || $("shade").hidden || screen !== "editor";
     try {
       awake(true);
-      const made = await shrinkVideo(source, from, Math.min(keep, total - from), p => note.textContent = `Preparing video… ${p}%`, gone);
+      const length = Math.min(keep, total - from), show_ = p => note.textContent = `Preparing video… ${p}%`;
+      let made = await shrinkFast(source, from, length, show_, gone);
+      if (!made && !gone()) made = await shrinkVideo(source, from, length, show_, gone);
       if (gone()) return;
       closeSheet();
       if (made.blob.size > MAX_VIDEO) return status("The video is still too large. Choose a later start point.");

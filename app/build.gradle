@@ -10,6 +10,7 @@ android {
         // Each CI build gets a higher number, so it installs over the previous one.
         versionCode((System.getenv('GITHUB_RUN_NUMBER') ?: '1') as int)
         versionName '2.0'
+        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
     // One fixed signing key (kept in GitHub Secrets) lets updates keep the app and its data.
     def keystore = System.getenv('KEYSTORE_FILE')
@@ -29,4 +30,11 @@ android {
     }
 }
 
-dependencies { implementation 'androidx.core:core:1.13.1' }
+dependencies {
+    implementation 'androidx.core:core:1.13.1'
+    implementation 'androidx.media3:media3-common:1.4.1'
+    implementation 'androidx.media3:media3-effect:1.4.1'
+    implementation 'androidx.media3:media3-transformer:1.4.1'
+    androidTestImplementation 'androidx.test:runner:1.6.2'
+    androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+}
