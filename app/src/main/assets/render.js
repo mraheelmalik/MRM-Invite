@@ -548,6 +548,16 @@ const pivotOf = (M, m) => {
 // How far the eye is from a turned layer, in canvas pixels: fixed in the picture's own units, so that
 // a layer looks the same inside a group as outside it.
 const eyeDistance = M => 1760 * Math.hypot(M.a, M.b);
+// Where points of a turned layer land on a canvas W x H, the same way the turned picture is drawn.
+function turned(S, m, points, W, H){
+  const [cx, cy] = pivotOf(S, m), far = Math.max(eyeDistance(S), Math.hypot(W + Math.round(W * .3) * 2, H + Math.round(H * .3) * 2));
+  const a = m.rx * Math.PI / 180, b = m.ry * Math.PI / 180;
+  return points.map(q => {
+    const [px, py] = onPicture(S, ...q), dx = px - cx, dy = py - cy, y = dy * Math.cos(a), z = dy * Math.sin(a);
+    const x = dx * Math.cos(b) + z * Math.sin(b), f = far / (far + z * Math.cos(b) - dx * Math.sin(b));
+    return [cx + x * f, cy + y * f];
+  });
+}
 const tiltSheet = [];
 let tilts = 0, tiltGL = null;
 function tilter(){
@@ -691,12 +701,7 @@ function render(canvas, p, assets, T, selected){
     let quad = [[-1,-1],[1,-1],[1,1],[-1,1]].map(([x, y]) => onPicture(M, x * w / 2, y * h / 2));
     if (tiltOf(one, m)) {
       // the outline follows the layer as it is turned in space
-      const S = g.getTransform(), [cx, cy] = pivotOf(S, m), far = eyeDistance(S), a = m.rx * Math.PI / 180, b = m.ry * Math.PI / 180;
-      quad = quad.map(q => {
-        const [px, py] = onPicture(S, ...q), dx = px - cx, dy = py - cy, y = dy * Math.cos(a), z = dy * Math.sin(a);
-        const x = dx * Math.cos(b) + z * Math.sin(b), f = far / (far + z * Math.cos(b) - dx * Math.sin(b));
-        return [cx + x * f, cy + y * f];
-      });
+      quad = turned(g.getTransform(), m, quad, cw, ch);
       g.setTransform(1, 0, 0, 1, 0, 0);
     }
     g.beginPath(); quad.forEach((q, i) => g[i ? "lineTo" : "moveTo"](...q));

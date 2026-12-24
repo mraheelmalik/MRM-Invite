@@ -584,10 +584,15 @@ function multiTools(parent){
 }
 /* ---------- align and space out ---------- */
 let alignToCard = false;
-// Where a layer is on the card now (at its nearest moment, if it is not showing).
+// Where a layer is on the card now (at its nearest moment, if it is not showing), as it looks:
+// a layer turned in 3D is measured after the turn.
 function boundsOf(L){
-  const m = pose(L, clamp(T, L.start, L.end)), [w, hh] = box(L);
-  return {L, depth:depth(m), box:around(corners(layerMatrix(m), -w / 2, -hh / 2, w / 2, hh / 2))};
+  const m = pose(L, clamp(T, L.start, L.end)), [w, hh] = box(L), M = layerMatrix(m);
+  if (!tiltOf(L, m)) return {L, depth:depth(m), box:around(corners(M, -w / 2, -hh / 2, w / 2, hh / 2))};
+  const [W, H] = stageSize(P), k = P.res / 720, cw = Math.round(W * k / 2) * 2, ch = Math.round(H * k / 2) * 2;
+  const S = new DOMMatrix([k, 0, 0, k, cw / 2, ch / 2]).multiply(cameraMatrix(P, T)), back = S.inverse();
+  const flat = [[-w / 2, -hh / 2], [w / 2, -hh / 2], [w / 2, hh / 2], [-w / 2, hh / 2]].map(q => onPicture(M, ...q));
+  return {L, depth:depth(m), box:around(turned(S, m, flat, cw, ch).map(q => onPicture(back, ...q)))};
 }
 // The whole path moves, so that animation is kept.
 function shiftLayer(L, name, by){
@@ -602,17 +607,29 @@ function alignPicked(axis, at){
   const [W, H] = stageSize(P), size = [W, H][axis];
   const low = alignToCard || list.length < 2 ? -size / 2 : Math.min(...list.map(b => b.box[axis]));
   const high = alignToCard || list.length < 2 ? size / 2 : Math.max(...list.map(b => b.box[axis + 2]));
-  act(() => { for (const b of list) shiftLayer(b.L, "xy"[axis], (low + (high - low) * at - (b.box[axis] + (b.box[axis + 2] - b.box[axis]) * at)) / b.depth); })();
+  const target = low + (high - low) * at;
+  act(() => {
+    for (const one of list) {
+      // a turned layer changes shape as it moves, so it is measured again until it sits on the line
+      for (let b = one, tries = 0; tries < 8 && b.box; tries++, b = boundsOf(one.L)) {
+        const miss = target - (b.box[axis] + (b.box[axis + 2] - b.box[axis]) * at);
+        if (Math.abs(miss) < .3) break;
+        shiftLayer(one.L, "xy"[axis], miss / b.depth);
+      }
+    }
+  })();
 }
 // Equal gaps between neighbours; the two outermost layers stay where they are.
 function spacePicked(axis){
   const list = picked().map(boundsOf).filter(b => b.box).sort((a, b) => a.box[axis] + a.box[axis + 2] - b.box[axis] - b.box[axis + 2]);
   if (list.length < 3) return status("Select at least three layers to space them out.");
-  const length = b => b.box[axis + 2] - b.box[axis], first = list[0], last = list.at(-1);
-  const gap = (last.box[axis + 2] - first.box[axis] - list.reduce((n, b) => n + length(b), 0)) / (list.length - 1);
   act(() => {
-    let edge = first.box[axis];
-    for (const b of list) { if (b !== first && b !== last) shiftLayer(b.L, "xy"[axis], (edge - b.box[axis]) / b.depth); edge += length(b) + gap; }
+    for (let tries = 0; tries < 8; tries++) {
+      const now = list.map(b => boundsOf(b.L)), length = b => b.box[axis + 2] - b.box[axis], first = now[0], last = now.at(-1);
+      const gap = (last.box[axis + 2] - first.box[axis] - now.reduce((n, b) => n + length(b), 0)) / (now.length - 1);
+      let edge = first.box[axis];
+      for (const b of now) { if (b !== first && b !== last) shiftLayer(b.L, "xy"[axis], (edge - b.box[axis]) / b.depth); edge += length(b) + gap; }
+    }
   })();
 }
 function alignSheet(){
