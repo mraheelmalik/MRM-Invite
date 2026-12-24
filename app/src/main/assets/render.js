@@ -509,7 +509,7 @@ function drawLayer(g, L, T, assets, k, view){
   tilts++;
   flatLayer(flat, L, m, T, assets, k, wide, "source-over");
   tilts--;
-  warp(g, sheet, px, py, ...pivotOf(M, m), m.rx * Math.PI / 180, m.ry * Math.PI / 180, L.blend);
+  warp(g, sheet, px, py, ...pivotOf(M, m), m.rx * Math.PI / 180, m.ry * Math.PI / 180, L.blend, eyeDistance(M));
 }
 // The layer whose points or handles are being edited is shown flat, so that they sit on it.
 const flatten = {id:""};
@@ -519,6 +519,9 @@ const pivotOf = (M, m) => {
   const P0 = new DOMMatrix().translate(eye.x, eye.y).scale(depth(m)).translate(-eye.x, -eye.y);
   return onPicture(M.multiply(P0), m.x + m.pvx, m.y + m.pvy);
 };
+// How far the eye is from a turned layer, in canvas pixels: fixed in the picture's own units, so that
+// a layer looks the same inside a group as outside it.
+const eyeDistance = M => 1760 * Math.hypot(M.a, M.b);
 const tiltSheet = [];
 let tilts = 0, tiltGL = null;
 function tilter(){
@@ -550,7 +553,7 @@ function tilter(){
   const where = Object.fromEntries(["size","sheet","pad","mid","rx","ry","far"].map(n => [n, gl.getUniformLocation(program, n)]));
   return tiltGL = {canvas, gl, where};
 }
-function warp(g, sheet, px, py, cx, cy, rx, ry, blend){
+function warp(g, sheet, px, py, cx, cy, rx, ry, blend, distance){
   const W = g.canvas.width, H = g.canvas.height, t = tilter();
   g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = blend;
   if (t) {
@@ -560,7 +563,7 @@ function warp(g, sheet, px, py, cx, cy, rx, ry, blend){
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sheet);
     gl.uniform2f(where.size, W, H); gl.uniform2f(where.sheet, sheet.width, sheet.height); gl.uniform2f(where.pad, px, py); gl.uniform2f(where.mid, cx, cy);
     gl.uniform2f(where.rx, Math.cos(rx), Math.sin(rx)); gl.uniform2f(where.ry, Math.cos(ry), Math.sin(ry));
-    gl.uniform1f(where.far, Math.hypot(W, H) * 1.2);
+    gl.uniform1f(where.far, Math.max(distance, Math.hypot(sheet.width, sheet.height)));
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     g.drawImage(canvas, 0, 0);
   } else {
@@ -662,7 +665,7 @@ function render(canvas, p, assets, T, selected){
     let quad = [[-1,-1],[1,-1],[1,1],[-1,1]].map(([x, y]) => onPicture(M, x * w / 2, y * h / 2));
     if (tiltOf(one, m)) {
       // the outline follows the layer as it is turned in space
-      const S = g.getTransform(), [cx, cy] = pivotOf(S, m), far = Math.hypot(g.canvas.width, g.canvas.height) * 1.2, a = m.rx * Math.PI / 180, b = m.ry * Math.PI / 180;
+      const S = g.getTransform(), [cx, cy] = pivotOf(S, m), far = eyeDistance(S), a = m.rx * Math.PI / 180, b = m.ry * Math.PI / 180;
       quad = quad.map(q => {
         const [px, py] = onPicture(S, ...q), dx = px - cx, dy = py - cy, y = dy * Math.cos(a), z = dy * Math.sin(a);
         const x = dx * Math.cos(b) + z * Math.sin(b), f = far / (far + z * Math.cos(b) - dx * Math.sin(b));

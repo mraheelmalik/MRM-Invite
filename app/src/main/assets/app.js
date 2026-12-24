@@ -662,7 +662,15 @@ function ungroup(G){
   const back = [], length = G.end - G.start;
   // layers placed at different depths were drawn furthest first
   const order = G.children.some(c => c.mask !== "none") ? G.children : G.children.map(c => [c, value(c.z, -c.start)]).sort((a, b) => b[1] - a[1]).map(x => x[0]);
+  const tilted = l => ["rx","ry"].some(n => l[n].v || l[n].k.length);
   for (const L of order) {
+    // a layer already turned in 3D inside a turned group cannot take both turns itself, so it keeps the group's around it
+    if (tilted(G) && tilted(L)) {
+      const own = JSON.parse(JSON.stringify(G));
+      Object.assign(own, {id:uid(), name:L.name, children:[L]});
+      back.push(own);
+      continue;
+    }
     const end = Math.min(length, L.end);
     if (end - Math.max(0, L.start) < .05) continue;
     if (L.start < 0) trim(L, -L.start);
@@ -1702,6 +1710,8 @@ $("imageInput").onchange = async e => {
   } catch (err) { status("Could not read that image."); }
 };
 const MAX_VIDEO = 30 * 1024 * 1024, VIDEO_TYPES = /^data:video\/(mp4|webm|quicktime|3gpp);base64,/;
+// The screen stays on while a long job is running.
+const awake = on => { try { native?.keepAwake(on); } catch (e) {} };
 function loadVideo(url){
   const v = document.createElement("video");
   v.preload = "auto"; v.muted = true; v.playsInline = true;
@@ -1727,7 +1737,8 @@ async function addVideo(blob, type, seconds){
 }
 // A big video is recorded again, smaller, on the phone. This takes as long as the part being kept.
 async function shrinkVideo(source, from, seconds, note, stopped){
-  const scale = Math.min(1, 1280 / Math.max(source.videoWidth, source.videoHeight));
+  // a short piece has room for more detail
+  const scale = Math.min(1, (seconds <= 30 ? 1920 : 1280) / Math.max(source.videoWidth, source.videoHeight));
   const c = document.createElement("canvas");
   c.width = Math.round(source.videoWidth * scale / 2) * 2; c.height = Math.round(source.videoHeight * scale / 2) * 2;
   const g = c.getContext("2d"), stream = c.captureStream(30), ctx = new AudioContext();
@@ -1738,7 +1749,7 @@ async function shrinkVideo(source, from, seconds, note, stopped){
     source.muted = false; ctx.createMediaElementSource(source).connect(out);
     out.stream.getAudioTracks().forEach(t => stream.addTrack(t));
     const type = ["video/mp4;codecs=avc1.42E01F,mp4a.40.2", "video/mp4", "video/webm;codecs=vp8,opus", "video/webm"].find(t => MediaRecorder.isTypeSupported(t));
-    const bits = Math.round(Math.min(3e6, MAX_VIDEO * 8 * .7 / seconds));
+    const bits = Math.round(Math.min(10e6, MAX_VIDEO * 8 * .7 / seconds));
     const rec = new MediaRecorder(stream, {mimeType:type, videoBitsPerSecond:bits, audioBitsPerSecond:96000}), chunks = [];
     rec.ondataavailable = e => chunks.push(e.data);
     const done = new Promise(ok => rec.onstop = ok);
@@ -1763,21 +1774,24 @@ async function shrinkVideo(source, from, seconds, note, stopped){
 }
 function bigVideo(source){
   const total = source.duration, most = Math.min(120, total);
-  let from = 0, busy = false, cancelled = false;
-  const note = h("small", {textContent:`It is ${Math.round(total)} s long. Up to ${Math.round(most)} s from your start point will be kept. Keep the app open while it is prepared.`});
+  let from = 0, busy = false, cancelled = false, keep = Math.min(most, Math.max(1, Math.ceil(P.duration - T)));
+  const note = h("small", {textContent:`It is ${Math.round(total)} s long. Preparing takes as long as the part you keep, and a shorter part keeps better quality. Keep the app open while it is prepared.`});
   const form = h("div", {}, h("h3", {textContent:"Large video"}), note);
   if (total > most) field(form, "Start at second", h("input", {type:"number", min:0, max:Math.floor(total - 1), value:0, oninput:e => from = clamp(+e.target.value || 0, 0, total - 1)}));
+  field(form, "Seconds to keep", h("input", {type:"number", min:1, max:Math.floor(most), value:Math.round(keep), oninput:e => keep = clamp(+e.target.value || 1, 1, most)}));
   const go = button("Prepare video", async () => {
     if (busy) return;
     busy = true; go.disabled = true;
     const gone = () => cancelled || $("shade").hidden || screen !== "editor";
     try {
-      const made = await shrinkVideo(source, from, Math.min(most, total - from), p => note.textContent = `Preparing video… ${p}%`, gone);
+      awake(true);
+      const made = await shrinkVideo(source, from, Math.min(keep, total - from), p => note.textContent = `Preparing video… ${p}%`, gone);
       if (gone()) return;
       closeSheet();
       if (made.blob.size > MAX_VIDEO) return status("The video is still too large. Choose a later start point.");
       await addVideo(made.blob, made.kind, made.seconds);
     } catch (err) { closeSheet(); status("This phone could not make the video smaller."); }
+    finally { awake(false); }
   }, {className:"big"});
   form.append(go, button("Cancel", () => { cancelled = true; closeSheet(); }, {className:"big"}));
   sheet(form);
@@ -1897,6 +1911,7 @@ async function exportVideo(){
     const stopped = new Promise(ok => rec.onstop = ok);
     rec.start(500);
     for (const start of sounds) start(ctx.currentTime);
+    awake(true);
     playing = true; videoClock.playing = true; videoClock.silent = true; last = performance.now(); requestAnimationFrame(tick);
     await new Promise(ok => setTimeout(ok, P.duration * 1000 + 150));
     rec.stop(); await stopped;
@@ -1904,7 +1919,7 @@ async function exportVideo(){
     await deliver(blob, fileName(blob.type.includes("mp4") ? ".mp4" : ".webm"), "video");
     status("Video ready.");
   } catch (e) { status("Video export failed: " + e.message); }
-  playing = false; videoClock.playing = false; pauseVideos(true); recording = false; document.body.style.pointerEvents = "";
+  awake(false); playing = false; videoClock.playing = false; pauseVideos(true); recording = false; document.body.style.pointerEvents = "";
   if (ctx) ctx.close();
   refresh();
 }
