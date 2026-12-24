@@ -1979,7 +1979,7 @@ const guestKey = () => "guests:" + draftId;
 function guestList(){
   let s;
   try { s = JSON.parse(localStorage.getItem(guestKey())); } catch (e) {}
-  return {names:String(s?.names || ""), sent:Array.isArray(s?.sent) ? s.sent : [], code:String(s?.code ?? "92")};
+  return {names:String(s?.names || ""), sent:Array.isArray(s?.sent) ? s.sent : [], code:String(s?.code ?? "92"), direct:s?.direct !== false, pending:String(s?.pending || "")};
 }
 const saveGuests = s => { try { localStorage.setItem(guestKey(), JSON.stringify(s)); } catch (e) {} };
 const GUEST = "{name}";
@@ -2002,7 +2002,7 @@ const guestsIn = text => [...new Map(text.split("\n").map(guestOf).filter(g => g
 const keyOf = g => g.phone ? g.name + "|" + g.phone : g.name;
 // Makes this guest's card and hands it on: into their WhatsApp chat if there is a number.
 async function sendGuest(guest, format){
-  const name = guest.name, number = guest.phone ? waNumber(guest.phone, guestList().code) : "", action = number ? "wa:" + number : "share";
+  const name = guest.name, number = guestList().direct && guest.phone ? waNumber(guest.phone, guestList().code) : "", action = number ? "wa:" + number : "share";
   const card_ = cardFor(name), title = fileName("").trim() + " - " + (name.replace(/[^\p{L}\p{M}\p{N} _-]/gu, "").trim().slice(0, 40) || "guest");
   if (format === ".mrm") {
     const blob = new Blob([toMrm(card_, assets)], {type:"application/octet-stream"});
@@ -2016,44 +2016,69 @@ async function sendGuest(guest, format){
     if (!blob) return status("This phone could not make the picture.");
     await deliver(blob, title + ".jpg", action);
   }
-  const s = guestList(); if (!s.sent.includes(keyOf(guest))) s.sent.push(keyOf(guest)); saveGuests(s);
+  // whether it was really sent only the person knows, so they are asked on coming back
+  saveGuests({...guestList(), pending:keyOf(guest)});
   return true;
 }
 /* Send to all: one guest after another. WhatsApp does not let another app press its send button,
-   so each chat is opened with the card ready, and the next one follows on coming back. */
+   so each chat is opened with the card ready. No app can see whether it was sent, so that is asked. */
 let queue = null, guestFormat = "Picture", autoNext = true;
-const waiting = () => guestsIn(guestList().names).filter(g => !guestList().sent.includes(keyOf(g)) && !queue?.skipped.has(keyOf(g)));
-function stopQueue(){ clearTimeout(queue?.timer); queue = null; }
-function queueSheet(countdown){
-  clearTimeout(queue.timer);
+const waiting = () => { const sent = guestList().sent; return guestsIn(guestList().names).filter(g => !sent.includes(keyOf(g)) && !queue?.skipped.has(keyOf(g))); };
+const pendingGuest = () => { const s = guestList(); return s.pending ? guestsIn(s.names).find(g => keyOf(g) === s.pending) : null; };
+function markGuest(guest, sent){
+  const s = guestList(), key = keyOf(guest);
+  s.sent = s.sent.filter(k => k !== key);
+  if (sent) s.sent.push(key);
+  saveGuests({...s, pending:""});
+}
+async function openGuest(guest){
+  const mine = queue;
+  if (mine?.busy) return;
+  if (mine) mine.busy = true;
+  const ok = await sendGuest(guest, guestFormat === "Picture" ? "picture" : ".mrm");
+  if (mine) mine.busy = false;
+  if (queue !== mine) return;
+  if (!ok) { mine?.skipped.add(keyOf(guest)); return mine ? queueSheet() : guestSheet(); }
+  // on the phone the question waits for the return from WhatsApp
+  if (native) awaiting = true; else askSent(guest);
+}
+let awaiting = false;
+function askSent(guest){
+  const next = () => queue ? queueSheet(true) : guestSheet();
+  const parts = [h("h3", {textContent:"Did you send it?"}), h("p", {className:"next"}, h("b", {dir:"auto", textContent:guest.name}), h("small", {textContent:guest.phone})),
+    button("Yes, sent", () => { markGuest(guest, true); next(); }, {className:"big go"}),
+    button("No, open it again", () => { markGuest(guest, false); openGuest(guest); }, {className:"big"}),
+    button("No, skip this guest", () => { markGuest(guest, false); queue?.skipped.add(keyOf(guest)); next(); }, {className:"big"})];
+  if (guestList().direct && guest.phone) parts.push(button("The right chat did not open", () => {
+    saveGuests({...guestList(), direct:false}); status("From now you choose the chat yourself in WhatsApp's own list."); openGuest(guest);
+  }, {className:"big"}));
+  parts.push(button("Stop", () => { markGuest(guest, false); stopQueue(); guestSheet(); }, {className:"big"}));
+  sheet(...parts);
+}
+function stopQueue(){ queue = null; awaiting = false; }
+function queueSheet(open){
   const left = waiting(), next = left[0];
   if (!next) { stopQueue(); status("Every guest on the list has had their turn."); return guestSheet(); }
-  const all = guestsIn(guestList().names).length, hint = h("small", {textContent:countdown ? "Opening the next one…" : "Press send in WhatsApp, then come back here."});
-  const send = async () => {
-    const mine = queue;
-    if (!mine || mine.busy) return;
-    clearTimeout(mine.timer); mine.busy = true; mine.away = true;
-    const ok = await sendGuest(next, guestFormat === "Picture" ? "picture" : ".mrm");
-    mine.busy = false;
-    if (queue !== mine) return;
-    if (!ok) mine.skipped.add(keyOf(next));
-    // on the phone the next one waits for the return from WhatsApp
-    if (!native || !ok) queueSheet();
-  };
+  const all = guestsIn(guestList().names).length, {direct, code} = guestList();
   sheet(h("h3", {textContent:`Send to all · ${all - left.length + 1} of ${all}`}),
-    h("p", {className:"next"}, h("b", {dir:"auto", textContent:next.name}), h("small", {textContent:next.phone ? "+" + waNumber(next.phone, guestList().code) : "No number: you choose the chat"})), hint,
-    button("Send to " + next.name, send, {className:"big go"}),
+    h("p", {className:"next"}, h("b", {dir:"auto", textContent:next.name}), h("small", {textContent:direct && next.phone ? "+" + waNumber(next.phone, code) : "You choose the chat in WhatsApp"})),
+    h("small", {textContent:"Press send in WhatsApp, then come back here."}),
+    button("Send to " + next.name, () => openGuest(next), {className:"big go"}),
     button("Skip", () => { queue.skipped.add(keyOf(next)); queueSheet(); }, {className:"big"}),
     button("Stop", () => { stopQueue(); guestSheet(); }, {className:"big"}));
-  if (countdown) queue.timer = setTimeout(() => { if (queue && !$("shade").hidden) send(); }, 2500);
+  if (open && autoNext) openGuest(next);
 }
 // Android calls this when the app is in front again.
 window.cameBack = () => {
-  if (!queue?.away || $("shade").hidden) return;
-  queue.away = false; queueSheet(autoNext);
+  const guest = awaiting && pendingGuest();
+  if (!guest || $("shade").hidden) return;
+  awaiting = false; askSent(guest);
 };
 function guestSheet(){
   stopQueue();
+  // left without an answer, for example when the phone closed the app while WhatsApp was open
+  const unanswered = pendingGuest();
+  if (unanswered) return askSent(unanswered);
   const saved = guestList();
   const area = h("textarea", {dir:"auto", rows:5, value:saved.names, placeholder:"One guest on each line:\nName, 0300 1234567", oninput:() => { saveGuests({...guestList(), names:area.value}); list(); }});
   area.setAttribute("aria-label", "Guest names");
@@ -2062,7 +2087,7 @@ function guestSheet(){
     const sent = guestList().sent, all = guestsIn(area.value);
     count.textContent = all.length ? `${all.length} guests · ${all.filter(g => g.phone).length} with numbers` : "";
     rows.replaceChildren(...all.map(g => h("div", {className:"guest"}, h("span", {dir:"auto", textContent:g.name}), h("small", {textContent:g.phone}),
-      button(sent.includes(keyOf(g)) ? "✓ Again" : "Share", async () => { await sendGuest(g, guestFormat === "Picture" ? "picture" : ".mrm"); list(); }, {className:sent.includes(keyOf(g)) ? "done" : ""}))));
+      button(sent.includes(keyOf(g)) ? "✓ Again" : "Share", () => openGuest(g), {className:sent.includes(keyOf(g)) ? "done" : ""}))));
   };
   const file = h("input", {type:"file", hidden:true, onchange:async () => {
     const f = file.files[0]; file.value = "";
@@ -2084,9 +2109,11 @@ function guestSheet(){
     parts.push(formats, button("Import list file (Excel, CSV, contacts)", () => file.click(), {className:"big"}), file, area, count);
     field(parts.holder = h("div"), "Country code", code);
     const auto = h("input", {type:"checkbox", checked:autoNext, onchange:() => autoNext = auto.checked});
-    field(parts.holder, "Open next by itself", auto);
+    field(parts.holder, "Open next after Yes", auto);
+    const direct = h("input", {type:"checkbox", checked:saved.direct, onchange:() => saveGuests({...guestList(), direct:direct.checked})});
+    field(parts.holder, "Open the chat by number", direct);
     parts.push(parts.holder, button("Send to all", () => {
-      queue = {skipped:new Set(), away:false, busy:false};
+      queue = {skipped:new Set(), busy:false};
       if (!waiting().length && guestsIn(area.value).length) saveGuests({...guestList(), sent:[]});
       queueSheet();
     }, {className:"big go"}), rows);
