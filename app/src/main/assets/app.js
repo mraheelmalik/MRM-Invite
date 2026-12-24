@@ -24,6 +24,7 @@ const button = (label, onclick, props = {}) => h("button", {type:"button", textC
 
 /* ---------- icons (our own, drawn as SVG paths) ---------- */
 const ICONS = {
+  align:"M4 3v18M8 7h12v3H8zM8 14h8v3H8z",
   group:"M4 4h7v7H4zM13 13h7v7h-7zM15 4h5v5M9 20H4v-5", ungroup:"M3 3h8v8H3zM13 13h8v8h-8zM14 10l6-6M10 14l-6 6",
   back:"M19 12H5M11 6l-6 6 6 6", close:"M6 6l12 12M18 6L6 18", plus:"M12 5v14M5 12h14", more:"M5 12h.01M12 12h.01M19 12h.01",
   trash:"M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13", gear:"M12 9a3 3 0 100 6 3 3 0 000-6zM12 3v3M12 18v3M3 12h3M18 12h3M6 6l2 2M16 16l2 2M6 18l2-2M16 8l2-2",
@@ -549,8 +550,53 @@ function multiTools(parent){
     tool("eyeoff", "Hide or show", act(() => { const hide = picked().some(l => !l.hidden); picked().forEach(l => l.hidden = hide); })),
     tool("copy", "Duplicate", () => duplicatePicked()),
     tool("up", "To front", act(() => { const list = picked(); P.layers = [...P.layers.filter(l => !multi.has(l.id)), ...list]; })),
+    tool("align", "Align", () => alignSheet()),
     tool("template", "Select all", () => { multi = new Set(P.layers.filter(l => l.type !== "camera").map(l => l.id)); refresh(); }, false)),
     h("small", {className:"hint", textContent:"Drag on the preview to move the selected layers together."}));
+}
+/* ---------- align and space out ---------- */
+let alignToCard = false;
+// Where a layer is on the card now (at its nearest moment, if it is not showing).
+function boundsOf(L){
+  const m = pose(L, clamp(T, L.start, L.end)), [w, hh] = box(L);
+  return {L, depth:depth(m), box:around(corners(layerMatrix(m), -w / 2, -hh / 2, w / 2, hh / 2))};
+}
+// The whole path moves, so that animation is kept.
+function shiftLayer(L, name, by){
+  if (Math.abs(by) < .01) return;
+  const [, min, max] = TRANSFORM[name], move = v => +clamp(v + by, min, max).toFixed(2);
+  L[name].v = move(L[name].v); L[name].k.forEach(k => k.v = move(k.v));
+}
+// axis 0 is across, 1 is down; at: 0 first edge, .5 middle, 1 last edge
+function alignPicked(axis, at){
+  const list = picked().map(boundsOf).filter(b => b.box);
+  if (!list.length) return;
+  const [W, H] = stageSize(P), size = [W, H][axis];
+  const low = alignToCard || list.length < 2 ? -size / 2 : Math.min(...list.map(b => b.box[axis]));
+  const high = alignToCard || list.length < 2 ? size / 2 : Math.max(...list.map(b => b.box[axis + 2]));
+  act(() => { for (const b of list) shiftLayer(b.L, "xy"[axis], (low + (high - low) * at - (b.box[axis] + (b.box[axis + 2] - b.box[axis]) * at)) / b.depth); })();
+}
+// Equal gaps between neighbours; the two outermost layers stay where they are.
+function spacePicked(axis){
+  const list = picked().map(boundsOf).filter(b => b.box).sort((a, b) => a.box[axis] + a.box[axis + 2] - b.box[axis] - b.box[axis + 2]);
+  if (list.length < 3) return status("Select at least three layers to space them out.");
+  const length = b => b.box[axis + 2] - b.box[axis], first = list[0], last = list.at(-1);
+  const gap = (last.box[axis + 2] - first.box[axis] - list.reduce((n, b) => n + length(b), 0)) / (list.length - 1);
+  act(() => {
+    let edge = first.box[axis];
+    for (const b of list) { if (b !== first && b !== last) shiftLayer(b.L, "xy"[axis], (edge - b.box[axis]) / b.depth); edge += length(b) + gap; }
+  })();
+}
+function alignSheet(){
+  if (!multi?.size) return;
+  const tile = (label, fn) => button(label, () => { fn(); alignSheet(); });
+  const target = (on, label) => button(label, () => { alignToCard = on; alignSheet(); }, {className:alignToCard === on || multi.size < 2 && on ? "on" : ""});
+  sheet(h("h3", {textContent:"Align and space"}),
+    h("div", {className:"chips"}, target(false, "To selection"), target(true, "To card")),
+    h("div", {className:"aligns"}, tile("Left", () => alignPicked(0, 0)), tile("Center", () => alignPicked(0, .5)), tile("Right", () => alignPicked(0, 1)),
+      tile("Top", () => alignPicked(1, 0)), tile("Middle", () => alignPicked(1, .5)), tile("Bottom", () => alignPicked(1, 1))),
+    h("div", {className:"chips"}, tile("Space across", () => spacePicked(0)), tile("Space down", () => spacePicked(1))),
+    button("Done", closeSheet, {className:"big"}));
 }
 function duplicatePicked(){
   if (P.layers.length + multi.size > 100) return status("A project can have 100 layers.");
