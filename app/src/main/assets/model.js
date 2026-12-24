@@ -181,22 +181,31 @@ function newProject(o = {}){
   return {name:"New Project", ratio:"9:16", res:720, fps:30, duration:8, bg:"gradient", bg1:"#2a0f1d", bg2:"#6e2440",
     particles:"none", particleColor:"#f2c76e", music:"", musicSpeed:1, vol:1, fadeIn:0, fadeOut:0, musicStart:0, marks:[], layers:[], ...o};
 }
-const TEMPLATES = {wedding:"Wedding", birthday:"Birthday", mehndi:"Mehndi"};
+const TEMPLATES = {wedding:"Wedding", birthday:"Birthday", mehndi:"Mehndi", nikah:"Nikah (Urdu)", walima:"Walima (Urdu)", eid:"Eid Mubarak", aqiqah:"Aqiqah"};
 function template(kind){
   const look = {
     wedding:["#2a0f1d","#6e2440","#f2c76e","petals","Wedding Invitation","Ali & Sara","Together with our families,\nwe invite you to celebrate with us.","Saturday, 20 February 2027","7:00 PM","Royal Garden Hall, Lahore"],
     birthday:["#10204f","#4b2a8c","#ffd23f","confetti","Birthday Party","Hamza turns 7","Come join the fun, games and cake!","Sunday, 14 March 2027","5:00 PM","House 12, Model Town"],
-    mehndi:["#0d3b2e","#8a6a00","#ffe08a","petals","Mehndi Night","Sara's Mehndi","An evening of colour, music and dance.","Thursday, 18 February 2027","8:00 PM","Family Home, Gulberg"]
+    mehndi:["#0d3b2e","#8a6a00","#ffe08a","petals","Mehndi Night","Sara's Mehndi","An evening of colour, music and dance.","Thursday, 18 February 2027","8:00 PM","Family Home, Gulberg"],
+    nikah:["#062e2a","#0f5c4f","#f2d58a","petals","دعوتِ نکاح","علی اور سارہ","آپ کی شرکت ہمارے لیے\nخوشی کا باعث ہوگی","ہفتہ، 20 فروری 2027","بعد نمازِ عصر","جامع مسجد، لاہور"],
+    walima:["#1b1035","#5a2a6e","#ffd9a0","confetti","دعوتِ ولیمہ","علی اور سارہ","ہماری خوشی میں شامل ہو کر\nدعاؤں سے نوازیں","اتوار، 21 فروری 2027","رات 8 بجے","رائل گارڈن ہال، لاہور"],
+    eid:["#071a3d","#144a6b","#ffe29a","snow","Eid Mubarak","عید مبارک","May this Eid bring peace\nand joy to your home.","Join us for Eid lunch","1:00 PM","Our Home, Johar Town"],
+    aqiqah:["#3a1f4d","#b45a7a","#fff0c2","confetti","Aqiqah Ceremony","Baby Ayaan","With grateful hearts we invite you\nto pray for our little one.","Friday, 5 March 2027","1:30 PM","Family Home, DHA"]
   }[kind];
   const [bg1, bg2, accent, particles, ...words] = look;
   const p = newProject({name:words[0], bg1, bg2, particles, particleColor:accent});
   const frame = newLayer("shape", {name:"Frame", w:660, h:1220, fill:"none", stroke:4, strokeColor:accent});
   applyPreset(frame, "Zoom in"); p.layers.push(frame);
-  const rows = [["Heading",-450,56,.2,accent,{italic:true}], ["Names",-160,80,.9,"#ffffff",{bold:true}], ["Message",0,30,1.6,"#ffffff"],
-    ["Date",170,38,2.3,accent,{bold:true}], ["Time",235,34,2.6,"#ffffff"], ["Venue",320,32,2.9,"#ffffff"]];
+  // Urdu cards use Nastaliq, which needs taller rows, and their lines arrive word by word.
+  const urdu = kind === "nikah" || kind === "walima";
+  const rows = urdu
+    ? [["Heading",-450,70,.2,accent], ["Names",-230,82,.9,"#ffffff"], ["Message",0,36,1.6,"#ffffff"],
+      ["Date",230,38,3.2,accent], ["Time",345,34,3.5,"#ffffff"], ["Venue",460,34,3.8,"#ffffff"]]
+    : [["Heading",-450,56,.2,accent,{italic:true}], ["Names",-160,80,.9,"#ffffff",{bold:true}], ["Message",0,30,1.6,"#ffffff"],
+      ["Date",170,38,2.3,accent,{bold:true}], ["Time",235,34,2.6,"#ffffff"], ["Venue",320,32,2.9,"#ffffff"]];
   rows.forEach(([name, y, size, start, color, extra], i) => {
-    const L = newLayer("text", {name, text:words[i], size, color, y:prop(y), start, ...extra});
-    applyPreset(L, "Slide up"); p.layers.push(L);
+    const L = newLayer("text", {name, text:words[i], size, color, y:prop(y), start, ...urdu && {font:"nastaliq"}, ...extra});
+    applyPreset(L, urdu && name === "Message" ? "Word by word" : "Slide up"); p.layers.push(L);
   });
   return p;
 }
