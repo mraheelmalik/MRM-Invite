@@ -1844,6 +1844,15 @@ function exportFile(ext, action){
   if (blob.size > MAX_FILE) return status("File is larger than 80 MB. Use smaller images or music.");
   return deliver(blob, fileName(ext), action);
 }
+// The frame at the playhead as a picture, at full HD or better.
+async function exportPicture(type, action){
+  closeSheet();
+  const canvas = document.createElement("canvas");
+  render(canvas, {...P, res:Math.max(1080, P.res)}, assets, Math.min(T, P.duration - .001));
+  const blob = await new Promise(done => canvas.toBlob(done, type, .94));
+  if (!blob) return status("This phone could not make the picture.");
+  return deliver(blob, fileName(type === "image/png" ? ".png" : ".jpg"), action);
+}
 function exportSheet(){
   pause(); leaveAll(); refresh(); saveDraft();
   const pick = (title, note, fn) => h("button", {className:"big", onclick:fn}, h("b", {textContent:title}), h("small", {textContent:note}));
@@ -1853,7 +1862,10 @@ function exportSheet(){
   sheet(h("h3", {textContent:"Export as"}),
     pick(".mrm  —  Invitation", "Opens in MRM Invite to watch only. Your draft stays editable.", () => format(".mrm")),
     pick(".tmrm  —  Editable template", "XML project file. Anyone who imports it gets their own editable copy.", () => format(".tmrm")),
-    pick("Video", "Plays without the app", () => { closeSheet(); exportVideo(); }));
+    pick("Video", "Plays without the app", () => { closeSheet(); exportVideo(); }),
+    pick("Picture", "The frame you see now, as PNG or JPG", () => sheet(h("h3", {textContent:"Export picture"}),
+      ...[["image/jpeg", "JPG", "Small file, good for WhatsApp"], ["image/png", "PNG", "Sharpest, larger file"]].flatMap(([type, label, note]) => [
+        pick("Share " + label, note, () => exportPicture(type, "share")), pick("Save " + label, "Keep a copy on this phone", () => exportPicture(type, "save"))]))));
 }
 // The videos that will be heard, with their times in the whole project.
 function videoClips(list, offset, from, to){
