@@ -42,7 +42,9 @@ const EFFECTS = {
   flow:{cat:"Color",name:"Gradient Flow",p:{speed:[-3,3,.4]}},
   repeat:{cat:"Repeat",name:"Repeat",p:{count:[1,12,3],dx:[-500,500,0],dy:[-500,500,110]}},
   draw:{cat:"Drawing",name:"Drawing Progress",only:"shape",p:{start:[0,100,0],end:[0,100,100]}},
-  progress:{cat:"Text",name:"Text Progress",only:"text",p:{start:[0,100,0],end:[0,100,100]}}
+  progress:{cat:"Text",name:"Text Progress",only:"text",p:{start:[0,100,0],end:[0,100,100]}},
+  words:{cat:"Text",name:"Word by Word",only:"text",p:{progress:[0,100,100],rise:[-200,200,30]}},
+  lines:{cat:"Text",name:"Line by Line",only:"text",p:{progress:[0,100,100],rise:[-200,200,40]}}
 };
 const CURVES = {"Linear":[0,0,1,1], "Ease in":[.55,0,1,.45], "Ease out":[0,.55,.45,1], "Smooth":[.65,0,.35,1], "Overshoot":[.34,1.56,.64,1]};
 
@@ -139,17 +141,25 @@ function newEffect(type){
   for (const [n, d] of Object.entries(EFFECTS[type].p)) fx.p[n] = prop(d[2]);
   return fx;
 }
-const PRESETS = ["Fade in","Fade out","Slide up","Slide down","Slide left","Slide right","Zoom in","Zoom out","Spin in","Pop","Typewriter","Clear"];
+const PRESETS = ["Fade in","Fade out","Slide up","Slide down","Slide left","Slide right","Zoom in","Zoom out","Spin in","Pop","Typewriter","Word by word","Line by line","Clear"];
 function applyPreset(L, name){
   const len = L.end - L.start, d = Math.min(.8, len / 2);
   const move = (p, from, to, a = 0, curve = CURVES["Ease out"]) => { addKey(p, a, from, curve); addKey(p, a + d, to, curve); };
   const x = L.x.v, y = L.y.v, s = L.scale.v, o = L.opacity.v;
-  if (name === "Clear") { for (const k in TRANSFORM) L[k].k = []; L.fx = L.fx.filter(f => f.type !== "progress"); return; }
+  const TEXT = ["progress","words","lines"];
+  if (name === "Clear") { for (const k in TRANSFORM) L[k].k = []; L.fx = L.fx.filter(f => !TEXT.includes(f.type)); return; }
   if (name === "Fade out") return move(L.opacity, o, 0, len - d, CURVES["Ease in"]);
   if (name === "Zoom out") { move(L.scale, s, s * .3, len - d, CURVES["Ease in"]); return move(L.opacity, o, 0, len - d, CURVES["Ease in"]); }
+  if (name === "Word by word" || name === "Line by line") {
+    if (L.type !== "text") return;
+    L.fx = L.fx.filter(f => !TEXT.includes(f.type));
+    const fx = newEffect(name === "Word by word" ? "words" : "lines"); L.fx.push(fx);
+    addKey(fx.p.progress, 0, 0, CURVES.Linear); addKey(fx.p.progress, Math.min(2.5, len), 100);
+    return;
+  }
   if (name === "Typewriter") {
     if (L.type !== "text") return;
-    L.fx = L.fx.filter(f => f.type !== "progress");
+    L.fx = L.fx.filter(f => !TEXT.includes(f.type));
     const fx = newEffect("progress"); L.fx.push(fx);
     addKey(fx.p.end, 0, 0, CURVES.Linear); addKey(fx.p.end, Math.min(2, len), 100);
     return;

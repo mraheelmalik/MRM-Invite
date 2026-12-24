@@ -342,6 +342,7 @@ function pose(L, T){
       case "shine": m.shine = {at:((t * v("speed")) % 1 + 1) % 1, width:v("width"), strength:v("strength")}; break;
       case "flicker": m.o *= 1 - v("amount") * Math.abs(noise(Math.floor(t * v("speed")))); break;
       case "progress": m.from = v("start") / 100; m.to = v("end") / 100; break;
+      case "words": case "lines": m.units = {type:f.type, p:clamp(v("progress") / 100, 0, 1), rise:v("rise")}; break;
     }
   }
   return m;
@@ -362,12 +363,27 @@ function drawText(g, L, m, T, assets){
   const lines = L.text.split("\n"), lh = lineHeight(L), [w, h] = box(L), total = Array.from(L.text.replace(/\n/g, "")).length;
   const first = m.from * total, last = m.to * total;
   g.fillStyle = layerPaint(g, L, T, assets, w, h);
+  const paint = (line, x, y) => {
+    if (L.stroke) {
+      g.setLineDash(dashOf(L)); g.lineCap = L.cap; g.lineWidth = L.strokeAlign === "outside" ? L.stroke * 2 : L.stroke;
+      g.strokeText(line, x, y);
+    }
+    if (L.fill !== "none") g.fillText(line, x, y);
+  };
+  // Word by Word and Line by Line: every unit fades in and settles from `rise` below its place.
+  const units = m.units, words = line => [...line.matchAll(/\S+/g)];
+  const count = units ? lines.reduce((n, l) => n + (units.type === "lines" ? (l.trim() ? 1 : 0) : words(l).length), 0) : 0;
+  let shown = 0;
+  const arrive = draw => {
+    const k = clamp(units.p * count - shown++, 0, 1);
+    if (k <= 0) return;
+    g.save(); g.globalAlpha *= k; g.translate(0, (1 - k) * (1 - k) * units.rise); draw(); g.restore();
+  };
   let seen = 0;
   lines.forEach((line, i) => {
     const length = Array.from(line).length;
     const a = clamp((first - seen) / (length || 1), 0, 1), b = clamp((last - seen) / (length || 1), 0, 1);
     seen += length;
-    if (b <= a) return;
     const rtl = isRtl(line);
     g.direction = rtl ? "rtl" : "ltr";
     g.textAlign = "left";
@@ -377,13 +393,23 @@ function drawText(g, L, m, T, assets){
     if (a > 0 || b < 1) {
       const pad = L.size, from = rtl ? 1 - b : a, to = rtl ? 1 - a : b;
       const x0 = x + from * width - (from <= 0 ? pad : 0), x1 = x + to * width + (to >= 1 ? pad : 0);
-      g.beginPath(); g.rect(x0, y - lh, x1 - x0, lh * 2); g.clip();
+      g.beginPath(); g.rect(x0, y - lh, b > a ? x1 - x0 : 0, lh * 2); g.clip();
     }
-    if (L.stroke) {
-      g.setLineDash(dashOf(L)); g.lineCap = L.cap; g.lineWidth = L.strokeAlign === "outside" ? L.stroke * 2 : L.stroke;
-      g.strokeText(line, x, y);
+    if (!units) { if (b > a) paint(line, x, y); }
+    else if (units.type === "lines") { if (line.trim()) arrive(() => { if (b > a) paint(line, x, y); }); }
+    else {
+      // The whole line is drawn each time and clipped to one word, so joined scripts keep their shapes.
+      const list = words(line), gap = g.measureText(" ").width / 2;
+      list.forEach((word, n) => arrive(() => {
+        const before = g.measureText(line.slice(0, word.index)).width, after = g.measureText(line.slice(0, word.index + word[0].length)).width;
+        const left = rtl ? x + width - after : x + before, right = rtl ? x + width - before : x + after;
+        const atStart = rtl ? n === list.length - 1 : n === 0, atEnd = rtl ? n === 0 : n === list.length - 1;
+        g.beginPath();
+        g.rect(left - (atStart ? L.size : gap), y - lh, right - left + (atStart ? L.size : gap) + (atEnd ? L.size : gap), lh * 2);
+        g.clip();
+        if (b > a) paint(line, x, y);
+      }));
     }
-    if (L.fill !== "none") g.fillText(line, x, y);
     g.restore();
   });
 }
