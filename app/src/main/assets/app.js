@@ -1674,7 +1674,7 @@ function addPanel(parent){
     const [font, list] = PHRASES[phraseGroup];
     for (const text of list) grid.append(button(text, () => add("text", {name:phraseGroup, text, font, size:64, color:"#f2c76e"}), {className:"phrase " + font, dir:"rtl"}));
   }
-  if (tab === "Media") grid.append(button("Choose photo or PNG", () => $("imageInput").click()), button("Choose video", () => $("videoInput").click()));
+  if (tab === "Media") grid.append(button("Choose photo or PNG", () => $("imageInput").click()), button("Choose video", () => $("videoInput").click()), button("QR code: location or link", qrSheet));
   if (tab === "Audio") grid.append(button("Choose music", () => $("musicInput").click()));
   if (tab === "Text") for (const [label, extra] of [["Heading",{size:80,bold:true}], ["Body",{size:36}], ["Script",{size:64,font:"cursive"}], ["Urdu",{size:56,font:"nastaliq",text:"اپنا متن لکھیں"}], ["Arabic",{size:56,font:"naskh",text:"اكتب النص هنا"}]])
     grid.append(button(label, () => { add("text", {name:label, ...extra}); open_("Edit"); }));
@@ -1737,11 +1737,13 @@ card.onpointerdown = e => {
       if (!moved && Math.hypot(dx, dy) < 8) return;
       moved = true;
       for (const one of from) { setTransform(one.L, "x", one.x + dx); setTransform(one.L, "y", one.y + dy); }
-      draw();
+      snapDrag(from.map(one => one.L));
+      draw(); drawGuides();
     };
     card.onpointerup = card.onpointercancel = ev => {
       card.onpointermove = drag_; card.onpointerup = card.onpointercancel = drop_;
-      if (moved) { commit(); timeline(); } else if (ev.type === "pointerup") { const L = hit(p); if (L) toggle(L.id); }
+      guides = [];
+      if (moved) { commit(); timeline(); draw(); } else if (ev.type === "pointerup") { const L = hit(p); if (L) toggle(L.id); }
     };
     return;
   }
@@ -1758,6 +1760,32 @@ card.onpointerdown = e => {
   if (!pointers.size) { const L = hit(p); if (L && L.id !== sel) select(L.id); }
   pointers.set(e.pointerId, p); beginGesture();
 };
+/* ---------- guides: a dragged layer settles on the middle and edges of the card and of other layers ---------- */
+let guides = [];
+function snapDrag(layers){
+  const boxes = layers.map(boundsOf).filter(b => b.box);
+  guides = [];
+  if (!boxes.length) return;
+  const [W, H] = stageSize(P), moving = new Set(layers.map(l => l.id));
+  const others = P.layers.filter(l => !moving.has(l.id) && l.type !== "camera" && !l.hidden && T >= l.start && T <= l.end).map(l => boundsOf(l).box).filter(Boolean);
+  for (const axis of [0, 1]) {
+    const low = Math.min(...boxes.map(b => b.box[axis])), high = Math.max(...boxes.map(b => b.box[axis + 2])), half = [W, H][axis] / 2;
+    const lines = [0, -half, half, ...others.flatMap(o => [(o[axis] + o[axis + 2]) / 2, o[axis], o[axis + 2]])];
+    let best = null, near = 10;
+    for (const line of lines) for (const own of [(low + high) / 2, low, high]) if (Math.abs(line - own) < near) { near = Math.abs(line - own); best = {line, by:line - own}; }
+    if (!best) continue;
+    boxes.forEach(b => { const L = b.L, n = "xy"[axis]; setTransform(L, n, value(L[n], local(L)) + best.by / b.depth); });
+    guides.push({axis, at:best.line});
+  }
+}
+function drawGuides(){
+  if (!guides.length) return;
+  const g = card.getContext("2d"), [W, H] = stageSize(P), k = P.res / 720, cam = cameraMatrix(P, T);
+  g.save(); g.setTransform(k, 0, 0, k, card.width / 2, card.height / 2); g.transform(cam.a, cam.b, cam.c, cam.d, cam.e, cam.f);
+  g.strokeStyle = "#ff3fa4"; g.lineWidth = 3;
+  for (const {axis, at} of guides) { g.beginPath(); if (axis === 0) { g.moveTo(at, -H / 2); g.lineTo(at, H / 2); } else { g.moveTo(-W / 2, at); g.lineTo(W / 2, at); } g.stroke(); }
+  g.restore();
+}
 const drag_ = card.onpointermove = e => {
   if (!pointers.has(e.pointerId)) return;
   pointers.set(e.pointerId, point(e));
@@ -1771,18 +1799,37 @@ const drag_ = card.onpointermove = e => {
     if (Math.hypot(c[0]-a[0], c[1]-a[1]) < 8 && !gesture.moved) return;
     gesture.moved = true;
     setTransform(L, "x", gesture.x + c[0] - a[0]); setTransform(L, "y", gesture.y + c[1] - a[1]);
+    snapDrag([L]);
   }
-  draw();
+  if (b) guides = [];
+  draw(); drawGuides();
 };
 const drop_ = card.onpointerup = card.onpointercancel = e => {
   pointers.delete(e.pointerId); beginGesture();
-  if (!pointers.size) { commit(); timeline(); renderDock(); }
+  guides = [];
+  if (!pointers.size) { commit(); timeline(); renderDock(); draw(); }
 };
 
 /* ---------- media ---------- */
 const readFile = (file, how) => new Promise((ok, no) => {
   const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r[how](file);
 });
+// A typed address becomes a map search, so that scanning it shows the way.
+const qrText = v => /^(https?:\/\/|www\.)/i.test(v) ? v : "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(v);
+function addQr(value){
+  const picture = qrPicture(qrText(value));
+  if (!picture) { status("That is too long for a QR code. Use a shorter link."); return false; }
+  const id = uid(); assets[id] = picture.toDataURL("image/png");
+  closeSheet(); add("image", {name:"QR code", asset:id, w:220, h:220, start:0, y:prop(480)});
+  return true;
+}
+function qrSheet(){
+  const box_ = h("input", {type:"text", dir:"auto", maxLength:200, placeholder:"Venue address or a map link"});
+  box_.setAttribute("aria-label", "Address or link");
+  sheet(h("h3", {textContent:"QR code"}), h("small", {textContent:"Guests scan it with their camera. An address opens as a map search."}), box_,
+    button("Add to card", () => { const v = box_.value.trim(); if (v) addQr(v); else status("Type an address or a link first."); }, {className:"big go"}),
+    button("Cancel", closeSheet, {className:"big"}));
+}
 async function importImage(f){
   const url = await readFile(f, "readAsDataURL"), im = new Image();
   await new Promise((ok, no) => { im.onload = ok; im.onerror = no; im.src = url; });
