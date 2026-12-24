@@ -485,7 +485,8 @@ function stamp(g, x, blend = "source-over"){
 }
 const shown = (L, T) => !L.hidden && T >= L.start && T <= L.end;
 // A mask layer is not seen itself: it keeps, or cuts away, what is below it in the same list.
-function drawList(g, list, T, assets, k, view){
+function drawList(g, list, T, assets, k, view, place){
+  const put = (c, L) => place ? place(c, L, seen => drawLayer(c, L, T, assets, k, seen)) : drawLayer(c, L, T, assets, k, view);
   // without masks, layers placed further away are drawn first
   if (!list.some(L => L.mask !== "none") && list.some(L => L.z.v || L.z.k.length))
     list = list.map(L => [L, value(L.z, T - L.start)]).sort((a, b) => b[1] - a[1]).map(x => x[0]);
@@ -494,16 +495,16 @@ function drawList(g, list, T, assets, k, view){
   if (last >= 0) {
     const under = borrow(g);
     for (const L of list.slice(0, last + 1)) {
-      if (L.mask === "none") drawLayer(under, L, T, assets, k, view);
+      if (L.mask === "none") put(under, L);
       else if (shown(L, T)) {
         const shape = borrow(under);
-        drawLayer(shape, L, T, assets, k, view);
+        put(shape, L);
         stamp(under, shape, L.mask === "clip" ? "destination-in" : "destination-out");
       }
     }
     stamp(g, under);
   }
-  for (const L of list.slice(last + 1)) drawLayer(g, L, T, assets, k, view);
+  for (const L of list.slice(last + 1)) put(g, L);
 }
 // Hides the part of a layer that a reveal effect has not reached yet, in the layer's own coordinates.
 function revealClip(g, L, r){
@@ -671,9 +672,9 @@ function render(canvas, p, assets, T, selected){
   g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, cw, ch);
   g.setTransform(k, 0, 0, k, cw / 2, ch / 2);
   // the camera moves the whole scene, background and particles included
-  const spot = cameraOf(p, T), lens = spot ? pose(spot, T) : null;
-  eye.x = lens ? lens.x : 0; eye.y = lens ? lens.y : 0;
-  const cam = cameraMatrix(p, T), back = cam.inverse(), edge = [-W / 2, -H / 2, W / 2, H / 2];
+  const still = !!cameraOf(p, T) && linking(p);
+  // background and particles stand still while the camera holds only the linked layers
+  const cam = aim(p, T, still ? {} : null), back = cam.inverse(), edge = [-W / 2, -H / 2, W / 2, H / 2];
   const view = around(corners(back, ...edge)) || edge;
   g.save(); g.transform(cam.a, cam.b, cam.c, cam.d, cam.e, cam.f);
   if (p.bg !== "none") {
@@ -693,10 +694,18 @@ function render(canvas, p, assets, T, selected){
         g.restore();
       }
   }
-  drawList(g, p.layers.filter(L => L.type !== "camera"), T, assets, k, view);
+  // with linked layers each one is placed either under the camera or on the still card
+  const place = still && ((c, L, fn) => {
+    const M = aim(p, T, L);
+    c.save(); c.transform(M.a, M.b, M.c, M.d, M.e, M.f);
+    fn(around(corners(M.inverse(), ...edge)) || edge);
+    c.restore();
+  });
+  drawList(g, p.layers.filter(L => L.type !== "camera"), T, assets, k, view, place);
   for (const one of [].concat(selected || [])) if (one.type !== "camera" && T >= one.start && T <= one.end) {
+    const own = still ? aim(p, T, one) : null;
     const M = layerMatrix(pose(one, T)), [w, h] = box(one);
-    g.save(); g.strokeStyle = "#31f5ad"; g.lineWidth = 3; g.setLineDash([12, 8]);
+    g.save(); if (own) g.transform(own.a, own.b, own.c, own.d, own.e, own.f); g.strokeStyle = "#31f5ad"; g.lineWidth = 3; g.setLineDash([12, 8]);
     const m = pose(one, T);
     let quad = [[-1,-1],[1,-1],[1,1],[-1,1]].map(([x, y]) => onPicture(M, x * w / 2, y * h / 2));
     if (tiltOf(one, m)) {
@@ -715,5 +724,16 @@ function cameraMatrix(p, T){
   const L = cameraOf(p, T);
   if (!L) return new DOMMatrix();
   const m = pose(L, T);
-  return new DOMMatrix().scale(m.s * m.sx || .001, m.s * m.sy || .001).rotate(-m.r).translate(-m.x, -m.y);
+  // skew is held short of the angle at which the picture would collapse into a line
+  const lean = v => Math.tan(-clamp(v, -44, 44) * Math.PI / 180);
+  return new DOMMatrix().scale(m.s * m.sx || .001, m.s * m.sy || .001).multiply(new DOMMatrix([1, lean(m.ky), lean(m.kx), 1, 0, 0])).rotate(-m.r).translate(-m.x, -m.y);
+}
+// Once any layer is linked, the camera moves only the linked ones; with none linked it moves everything.
+const linking = p => p.layers.some(l => l.type !== "camera" && l.linked);
+// Sets the eye for one layer and gives the camera's matrix as it applies to that layer.
+function aim(p, T, L){
+  const spot = cameraOf(p, T), moved = spot && !(L && L.type !== "camera" && !L.linked && linking(p));
+  const lens = moved ? pose(spot, T) : null;
+  eye.x = lens ? lens.x : 0; eye.y = lens ? lens.y : 0;
+  return moved ? cameraMatrix(p, T) : new DOMMatrix();
 }

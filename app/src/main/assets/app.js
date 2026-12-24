@@ -24,6 +24,7 @@ const button = (label, onclick, props = {}) => h("button", {type:"button", textC
 
 /* ---------- icons (our own, drawn as SVG paths) ---------- */
 const ICONS = {
+  link2:"M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.700-5.700l-1.500 1.500M14 10a4 4 0 00-5.700 0l-3 3a4 4 0 005.700 5.700l1.500-1.500",
   mark:"M6 3h12v18l-6-4-6 4z",
   align:"M4 3v18M8 7h12v3H8zM8 14h8v3H8z",
   group:"M4 4h7v7H4zM13 13h7v7h-7zM15 4h5v5M9 20H4v-5", ungroup:"M3 3h8v8H3zM13 13h8v8h-8zM14 10l6-6M10 14l-6 6",
@@ -427,6 +428,7 @@ function layerBar(L){
   const menu = () => sheet(h("h3", {textContent:L.name}), ...(camera ? [[L.hidden ? "Turn camera on" : "Turn camera off", act(() => L.hidden = !L.hidden)], ["Copy layer", () => copyLayer(L)]] : [
     ["Flip horizontally", act(() => L.flipX = !L.flipX)], ["Flip vertically", act(() => L.flipY = !L.flipY)],
     ["Fit to frame", act(() => toFrame(L, "fit"))], ["Fill frame", act(() => toFrame(L, "fill"))], ["Stretch to frame", act(() => toFrame(L, "stretch"))],
+    [L.linked ? "Unlink from camera" : "Link to camera", act(() => L.linked = !L.linked), !linking(P) && !P.layers.some(l => l.type === "camera")],
     ["Select multiple", () => startMulti(L.id)], ["Copy layer", () => copyLayer(L)], ["Paste layer", pasteLayer, !layerClip], ["Paste style", act(() => pasteStyle(L)), !layerClip],
     ["Bring forward", swapWith(i + 1)], ["Send backward", swapWith(i - 1)], [L.hidden ? "Show layer" : "Hide layer", act(() => L.hidden = !L.hidden)]
   ]).map(([label, fn, off]) => button(label, () => { closeSheet(); fn(); }, {className:"big", disabled:!!off})));
@@ -436,6 +438,19 @@ function layerBar(L){
     iconButton("more", "More", menu));
 }
 // Sizes a layer against the whole picture and puts it in the middle.
+function linkSheet(){
+  const list = [...P.layers].reverse().filter(l => l.type !== "camera");
+  const change = fn => { act(fn)(); linkSheet(); };
+  const rows = list.map(l => {
+    const tick = h("input", {type:"checkbox", checked:!!l.linked, onchange:() => change(() => l.linked = tick.checked)});
+    return h("label", {className:"linkrow"}, tick, h("span", {dir:"auto", textContent:l.type === "text" ? l.text : l.name}));
+  });
+  sheet(h("h3", {textContent:"Camera moves"}),
+    h("small", {textContent:"Tick the layers the camera should move. The others, and the background, stay still. With nothing ticked the camera moves everything."}),
+    h("div", {className:"links"}, ...rows),
+    button("Everything (untick all)", () => change(() => list.forEach(l => l.linked = false)), {className:"big"}),
+    button("Done", closeSheet, {className:"big go"}));
+}
 function toFrame(L, how){
   const [W, H] = stageSize(P), [w, hh] = box(L), t = local(L), turned = Math.abs(Math.round(value(L.rot, t) / 90)) % 2;
   const fw = turned ? H : W, fh = turned ? W : H, zoom = value(L.scale, t) || 1;
@@ -479,7 +494,8 @@ function layerTools(parent, L){
     tool("trimEnd", "Trim end", cut(() => L.end = +T.toFixed(2))));
   if (L.type === "camera") return row("main",
     tool("move", "Move & Transform", () => open_("Move & Transform")),
-    tool("fx", "Effects", () => open_("Effects")));
+    tool("fx", "Effects", () => open_("Effects")),
+    tool("link2", linking(P) ? `Linked layers: ${P.layers.filter(l => l.type !== "camera" && l.linked).length}` : "Moves: everything", linkSheet));
   row("main",
     L.type === "group" ? tool("group", "Edit Group", () => enterGroup(L)) : L.type === "video" ? tool("media", "Video", () => open_("Video")) : tool("fill", "Color & Fill", () => open_("Color & Fill")),
     tool("border", "Border & Shadow", () => open_("Border & Shadow")),
@@ -587,10 +603,11 @@ let alignToCard = false;
 // Where a layer is on the card now (at its nearest moment, if it is not showing), as it looks:
 // a layer turned in 3D is measured after the turn.
 function boundsOf(L){
+  aim(P, T, L);
   const m = pose(L, clamp(T, L.start, L.end)), [w, hh] = box(L), M = layerMatrix(m);
   if (!tiltOf(L, m)) return {L, depth:depth(m), box:around(corners(M, -w / 2, -hh / 2, w / 2, hh / 2))};
   const [W, H] = stageSize(P), k = P.res / 720, cw = Math.round(W * k / 2) * 2, ch = Math.round(H * k / 2) * 2;
-  const S = new DOMMatrix([k, 0, 0, k, cw / 2, ch / 2]).multiply(cameraMatrix(P, T)), back = S.inverse();
+  const S = new DOMMatrix([k, 0, 0, k, cw / 2, ch / 2]).multiply(aim(P, T, L)), back = S.inverse();
   const flat = [[-w / 2, -hh / 2], [w / 2, -hh / 2], [w / 2, hh / 2], [-w / 2, hh / 2]].map(q => onPicture(M, ...q));
   return {L, depth:depth(m), box:around(turned(S, m, flat, cw, ch).map(q => onPicture(back, ...q)))};
 }
@@ -670,7 +687,7 @@ function makeGroup(){
       for (const [p, c] of [[L.x, cx], [L.y, cy]]) { p.v -= c; p.k.forEach(k => k.v -= c); }
       L.start = +(L.start - start).toFixed(2); L.end = +(L.end - start).toFixed(2);
     }
-    const G = newLayer("group", {name:"Group " + (P.layers.filter(l => l.type === "group").length + 1), start, end, children:list,
+    const G = newLayer("group", {linked:list.some(l => l.linked), name:"Group " + (P.layers.filter(l => l.type === "group").length + 1), start, end, children:list,
       w:clamp(Math.round(x1 - x0), 4, 2000), h:clamp(Math.round(y1 - y0), 4, 2000), x:prop(cx), y:prop(cy)});
     P.layers = P.layers.filter(l => !multi.has(l.id));
     P.layers.splice(at, 0, G);
@@ -755,6 +772,7 @@ function ungroup(G){
   const order = G.children.some(c => c.mask !== "none") ? G.children : G.children.map(c => [c, value(c.z, -c.start)]).sort((a, b) => b[1] - a[1]).map(x => x[0]);
   const tilted = l => ["rx","ry"].some(n => l[n].v || l[n].k.length);
   for (const L of order) {
+    L.linked = G.linked;
     // a layer already turned in 3D inside a turned group cannot take both turns itself, so it keeps the group's around it
     if (tilted(G) && tilted(L)) {
       const own = JSON.parse(JSON.stringify(G));
@@ -1689,21 +1707,23 @@ function addPanel(parent){
 /* ---------- gestures on the preview ---------- */
 const pointers = new Map();
 let gesture = null;
-function point(e){
+// Where a touch falls in the coordinates of a layer, which the camera may or may not be moving.
+function point(e, L = layer()){
   const r = card.getBoundingClientRect(), [W, H] = stageSize(P);
   const q = [(e.clientX - r.left) / r.width * W - W / 2, (e.clientY - r.top) / r.height * H - H / 2];
-  const world = onPicture(cameraMatrix(P, T).inverse(), ...q);
+  const world = onPicture(aim(P, T, L).inverse(), ...q);
   return world.every(Number.isFinite) ? world : q;
 }
 // The preview's drawing context, set up to draw where the layers are.
 function overlay(){
-  const g = card.getContext("2d"), k = P.res / 720, M = cameraMatrix(P, T);
+  const g = card.getContext("2d"), k = P.res / 720, M = aim(P, T, layer());
   g.save(); g.setTransform(k, 0, 0, k, card.width / 2, card.height / 2); g.transform(M.a, M.b, M.c, M.d, M.e, M.f);
   return g;
 }
-function hit([px, py]){
+function hit(e){
   return [...P.layers].reverse().find(L => {
     if (L.type === "camera" || L.hidden || T < L.start || T > L.end) return false;
+    const [px, py] = point(e, L);
     const m = pose(L, T), [w, hh] = box(L), [x, y] = onPicture(layerMatrix(m).inverse(), px, py);
     if (!(Math.abs(x) <= w / 2 && Math.abs(y) <= hh / 2)) return false;
     const edgeX = 30 / Math.abs(m.s * m.sx || 1), edgeY = 30 / Math.abs(m.s * m.sy || 1);
@@ -1726,14 +1746,15 @@ function setTransform(L, n, v){
 card.onpointerdown = e => {
   pause(); card.setPointerCapture(e.pointerId);
   if (picking) return pickColor(e);
-  const p = point(e);
+  let p = point(e);
   if (pen && dock === "Edit Points") return penDown(e, p);
   if (layer()?.type === "camera") return status("Move the camera with Move & Transform.");
   if (multi) {
+    p = point(e, picked()[0]);
     const from = picked().map(L => ({L, x:value(L.x, local(L)), y:value(L.y, local(L))}));
     let moved = false;
     card.onpointermove = ev => {
-      const q = point(ev), dx = q[0] - p[0], dy = q[1] - p[1];
+      const q = point(ev, from[0]?.L), dx = q[0] - p[0], dy = q[1] - p[1];
       if (!moved && Math.hypot(dx, dy) < 8) return;
       moved = true;
       for (const one of from) { setTransform(one.L, "x", one.x + dx); setTransform(one.L, "y", one.y + dy); }
@@ -1743,7 +1764,7 @@ card.onpointerdown = e => {
     card.onpointerup = card.onpointercancel = ev => {
       card.onpointermove = drag_; card.onpointerup = card.onpointercancel = drop_;
       guides = [];
-      if (moved) { commit(); timeline(); draw(); } else if (ev.type === "pointerup") { const L = hit(p); if (L) toggle(L.id); }
+      if (moved) { commit(); timeline(); draw(); } else if (ev.type === "pointerup") { const L = hit(ev); if (L) toggle(L.id); }
     };
     return;
   }
@@ -1757,17 +1778,19 @@ card.onpointerdown = e => {
       return;
     }
   }
-  if (!pointers.size) { const L = hit(p); if (L && L.id !== sel) select(L.id); }
-  pointers.set(e.pointerId, p); beginGesture();
+  if (!pointers.size) { const L = hit(e); if (L && L.id !== sel) select(L.id); }
+  pointers.set(e.pointerId, point(e)); beginGesture();
 };
 /* ---------- guides: a dragged layer settles on the middle and edges of the card and of other layers ---------- */
-let guides = [];
+let guides = [], guideLayer = null;
 function snapDrag(layers){
+  guideLayer = layers[0];
   const boxes = layers.map(boundsOf).filter(b => b.box);
   guides = [];
   if (!boxes.length) return;
   const [W, H] = stageSize(P), moving = new Set(layers.map(l => l.id));
-  const others = P.layers.filter(l => !moving.has(l.id) && l.type !== "camera" && !l.hidden && T >= l.start && T <= l.end).map(l => boundsOf(l).box).filter(Boolean);
+  const held = cameraOf(P, T) && linking(P), alike = l => !held || !!l.linked === !!layers[0].linked;
+  const others = P.layers.filter(l => !moving.has(l.id) && alike(l) && l.type !== "camera" && !l.hidden && T >= l.start && T <= l.end).map(l => boundsOf(l).box).filter(Boolean);
   for (const axis of [0, 1]) {
     const low = Math.min(...boxes.map(b => b.box[axis])), high = Math.max(...boxes.map(b => b.box[axis + 2])), half = [W, H][axis] / 2;
     const lines = [0, -half, half, ...others.flatMap(o => [(o[axis] + o[axis + 2]) / 2, o[axis], o[axis + 2]])];
@@ -1780,7 +1803,7 @@ function snapDrag(layers){
 }
 function drawGuides(){
   if (!guides.length) return;
-  const g = card.getContext("2d"), [W, H] = stageSize(P), k = P.res / 720, cam = cameraMatrix(P, T);
+  const g = card.getContext("2d"), [W, H] = stageSize(P), k = P.res / 720, cam = aim(P, T, guideLayer);
   g.save(); g.setTransform(k, 0, 0, k, card.width / 2, card.height / 2); g.transform(cam.a, cam.b, cam.c, cam.d, cam.e, cam.f);
   g.strokeStyle = "#ff3fa4"; g.lineWidth = 3;
   for (const {axis, at} of guides) { g.beginPath(); if (axis === 0) { g.moveTo(at, -H / 2); g.lineTo(at, H / 2); } else { g.moveTo(-W / 2, at); g.lineTo(W / 2, at); } g.stroke(); }
