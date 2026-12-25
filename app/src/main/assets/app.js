@@ -109,12 +109,25 @@ function rsvpSheet(){
     button("Sorry, I cannot come", say("Sorry, I cannot come."), {className:"big"}),
     button("Cancel", closeSheet, {className:"big"}));
 }
+// With more than one function to choose from, the button asks which.
+function pickFunction(title, list, act_){
+  if (list.length === 1) return act_(list[0]);
+  sheet(h("h3", {textContent:title}), ...list.map((f, i) => button(f.name || "Function " + (i + 1), () => { closeSheet(); act_(f); }, {className:"big go"})),
+    button("Cancel", closeSheet, {className:"big"}));
+}
+const titleOf = f => f.name ? f.name + " (" + P.name + ")" : P.name;
 function guestButtons(){
-  const row_ = $("guestActions");
+  const row_ = $("guestActions"), all = functionsOf(P);
+  const places = all.filter(f => f.place), dates = all.filter(f => f.at);
   row_.replaceChildren();
-  if (P.place) row_.append(button("Location", () => guestOpen("map", P.place, P.name, 0), {id:"goPlace"}));
-  if (P.event) row_.append(button("Add to calendar", () => guestOpen("calendar", P.place, P.name, P.event), {id:"goCalendar"}));
+  if (places.length) row_.append(button("Location", () => pickFunction("Which location?", places, f => guestOpen("map", f.place, titleOf(f), 0)), {id:"goPlace"}));
+  if (dates.length) row_.append(button("Add to calendar", () => pickFunction("Add which function?", dates, f => guestOpen("calendar", f.place, titleOf(f), f.at)), {id:"goCalendar"}));
   if (P.rsvp) row_.append(button("RSVP", rsvpSheet, {id:"goRsvp"}));
+}
+// the list of functions as words on the card
+function programText(){
+  const when = at => new Date(at).toLocaleString("en-GB", {weekday:"short", day:"numeric", month:"short", year:"numeric", hour:"numeric", minute:"2-digit", hour12:true});
+  return functionsOf(P).filter(f => f.name || f.at || f.place).map(f => [f.name, f.at ? when(f.at) : "", f.place && !/^https?:/i.test(f.place) ? f.place : ""].filter(Boolean).join("\n")).join("\n\n");
 }
 function show(name){
   pause(); closeSheet();
@@ -201,15 +214,31 @@ function settingsSheet(){
   field(form, "Opening text", h("input", {type:"text", id:"openingText", dir:"auto", maxLength:40, value:P.openingText, onchange:e => { P.openingText = e.target.value; done(); }}));
   form.append(button("Preview opening", () => { if (P.opening === "none") return status("Choose an opening first."); closeSheet(); pause(); setTime(0); play(); }, {className:"big", id:"previewOpening"}));
   form.append(h("h3", {textContent:"Guest buttons"}), h("small", {textContent:"Whoever opens the card gets a button for each one you fill in."}));
+  field(form, "Function name", h("input", {type:"text", id:"eventName", dir:"auto", maxLength:40, placeholder:"Barat", value:P.eventName, onchange:e => { P.eventName = e.target.value.trim(); done(); }}));
   field(form, "Event date", h("input", {type:"datetime-local", id:"eventDate", value:P.event ? localStamp(P.event) : "", onchange:e => {
     setEvent(new Date(e.target.value).getTime() || 0); done();
   }}));
   field(form, "Location", h("input", {type:"text", id:"place", dir:"auto", maxLength:200, placeholder:"Venue address or a map link", value:P.place, onchange:e => { P.place = e.target.value.trim(); done(); }}));
   field(form, "RSVP WhatsApp", h("input", {type:"tel", id:"rsvp", maxLength:24, placeholder:"+92 300 1234567", value:P.rsvp ? "+" + P.rsvp : "", onchange:e => {
-    const v = digitsOf(e.target.value).trim(), number = /^(\+|00)/.test(v) ? waNumber(v, "") : "";
+    // a number without a country code gets the one used for guest lists
+    const v = digitsOf(e.target.value).trim(), code = guestList().code, number = code || /^(\+|00)/.test(v) ? waNumber(v, code) : "";
     if (v && !number) return status("Start the number with the country code, like +92.");
-    P.rsvp = number; done();
+    P.rsvp = number; e.target.value = number ? "+" + number : ""; done();
   }}));
+  P.extra.forEach((f, i) => {
+    form.append(h("h3", {textContent:"Function " + (i + 2)}));
+    const put = (key, value) => { P.extra = P.extra.map((x, n) => n === i ? {...x, [key]:value} : x); done(); };
+    field(form, "Name", h("input", {type:"text", className:"fName", dir:"auto", maxLength:40, placeholder:"Walima", value:f.name, onchange:e => put("name", e.target.value.trim())}));
+    field(form, "Date", h("input", {type:"datetime-local", className:"fDate", value:f.at ? localStamp(f.at) : "", onchange:e => put("at", new Date(e.target.value).getTime() || 0)}));
+    field(form, "Location", h("input", {type:"text", className:"fPlace", dir:"auto", maxLength:200, value:f.place, onchange:e => put("place", e.target.value.trim())}));
+    form.append(button("Remove function " + (i + 2), () => { P.extra = P.extra.filter((x, n) => n !== i); done(); settingsSheet(); }, {className:"big"}));
+  });
+  if (P.extra.length < MAX_EXTRA) form.append(button("Add another function", () => { P.extra = [...P.extra, {name:"", at:0, place:""}]; done(); settingsSheet(); }, {className:"big", id:"addFunction"}));
+  form.append(button("Write the program on the card", () => {
+    const text = programText();
+    if (!text) return status("Fill in a name, date or location first.");
+    closeSheet(); add("text", {name:"Program", text, size:30, color:P.particleColor});
+  }, {className:"big", id:"addProgram"}));
   choose(form, "Ratio", Object.keys(RATIOS), P.ratio, v => { P.ratio = v; done(); });
   choose(form, "Resolution", RESOLUTIONS.map(r => r + "p"), P.res + "p", v => { P.res = parseInt(v); done(); });
   choose(form, "Frame rate", RATES.map(r => r + " fps"), P.fps + " fps", v => { P.fps = parseInt(v); done(); });

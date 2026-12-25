@@ -319,30 +319,44 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void guestAction(String kind, String value, String title, long start) {
+    // What to start for one of the buttons; null if the value is not usable.
+    static Intent guestIntent(String kind, String value, String title, long start) {
         if ("calendar".equals(kind)) {
-            Intent add = new Intent(Intent.ACTION_INSERT)
+            return new Intent(Intent.ACTION_INSERT)
                     .setData(CalendarContract.Events.CONTENT_URI)
                     .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, start)
                     .putExtra(CalendarContract.EXTRA_EVENT_END_TIME, start + 3 * 60 * 60 * 1000L)
                     .putExtra(CalendarContract.Events.TITLE, title)
                     .putExtra(CalendarContract.Events.EVENT_LOCATION, value);
-            view(add, "No calendar app was found");
-        } else if ("rsvp".equals(kind) && value.matches("[0-9]{8,15}")) {
-            Uri chat = Uri.parse("https://wa.me/" + value + "?text=" + Uri.encode(title));
-            view(new Intent(Intent.ACTION_VIEW, chat), "Could not open WhatsApp");
-        } else if ("map".equals(kind)) {
-            if (value.regionMatches(true, 0, "http://", 0, 7) || value.regionMatches(true, 0, "https://", 0, 8)) {
-                // a link inside a card from someone else: show it before going there
-                new AlertDialog.Builder(this)
-                        .setTitle("Open this link?")
-                        .setMessage(value)
-                        .setPositiveButton("Open", (d, w) -> view(new Intent(Intent.ACTION_VIEW, Uri.parse(value).normalizeScheme()), "Could not open the link"))
-                        .setNegativeButton("Cancel", null)
-                        .show();
-            } else {
-                view(new Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(value))), "No map app was found");
-            }
+        }
+        if ("rsvp".equals(kind)) {
+            if (!value.matches("[0-9]{8,15}")) return null;
+            return new Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/" + value + "?text=" + Uri.encode(title)));
+        }
+        if (!"map".equals(kind)) return null;
+        if (isWebLink(value)) return new Intent(Intent.ACTION_VIEW, Uri.parse(value).normalizeScheme());
+        return new Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(value)));
+    }
+
+    private static boolean isWebLink(String value) {
+        return value.regionMatches(true, 0, "http://", 0, 7) || value.regionMatches(true, 0, "https://", 0, 8);
+    }
+
+    private void guestAction(String kind, String value, String title, long start) {
+        Intent intent = guestIntent(kind, value, title, start);
+        if (intent == null) return;
+        String problem = "calendar".equals(kind) ? "No calendar app was found"
+                : "rsvp".equals(kind) ? "Could not open WhatsApp" : "Could not open the location";
+        if ("map".equals(kind) && isWebLink(value)) {
+            // a link inside a card from someone else: show it before going there
+            new AlertDialog.Builder(this)
+                    .setTitle("Open this link?")
+                    .setMessage(value)
+                    .setPositiveButton("Open", (d, w) -> view(intent, problem))
+                    .setNegativeButton("Cancel", null)
+                    .show();
+        } else {
+            view(intent, problem);
         }
     }
 
