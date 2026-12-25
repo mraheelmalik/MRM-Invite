@@ -173,6 +173,7 @@ function settingsSheet(){
   pause();
   const form = h("div", {}, h("h3", {textContent:"Project settings"}));
   const done = () => { commit(); refresh(); };
+  form.append(button("Color themes", themeSheet, {className:"big go", id:"themes"}));
   choose(form, "Ratio", Object.keys(RATIOS), P.ratio, v => { P.ratio = v; done(); });
   choose(form, "Resolution", RESOLUTIONS.map(r => r + "p"), P.res + "p", v => { P.res = parseInt(v); done(); });
   choose(form, "Frame rate", RATES.map(r => r + " fps"), P.fps + " fps", v => { P.fps = parseInt(v); done(); });
@@ -188,6 +189,27 @@ function settingsSheet(){
   field(form, "Particle color", h("input", {type:"color", value:P.particleColor, oninput:e => { P.particleColor = e.target.value; draw(); }, onchange:done}));
   form.append(button("Done", closeSheet, {className:"big"}));
   sheet(form);
+}
+
+function themeSheet(){
+  pause();
+  const list = h("div", {className:"themes"});
+  for (const t of THEMES) {
+    const b = button("", () => {
+      const whole = full();
+      applyTheme(whole, t);
+      // inside a group, the view is made again from the whole card
+      if (path.length) openView();
+      commit(); refresh(); status(t.name + " theme applied. Undo brings the old colors back.");
+    });
+    const swatch = h("i");
+    swatch.style.background = `linear-gradient(${t.bg1}, ${t.bg2})`;
+    swatch.style.color = t.accent; swatch.textContent = "Aa";
+    b.append(swatch, h("span", {textContent:t.name}));
+    list.append(b);
+  }
+  sheet(h("h3", {textContent:"Color themes"}), h("small", {textContent:"One tap recolors the whole card. Photos and videos are not changed."}),
+    list, button("Done", closeSheet, {className:"big"}));
 }
 
 function musicSheet(){
@@ -515,8 +537,9 @@ function layerTools(parent, L){
     tool("move", "Move & Transform", () => open_("Move & Transform")),
     tool("fx", "Effects", () => open_("Effects")),
     tool("link2", linking(P, L) ? `Linked layers: ${allLayers(P.layers).filter(l => l.type !== "camera" && follows(l, L)).length}` : "Moves: everything", linkSheet));
-  row(L.type === "image" ? "main four" : "main",
-    ...(L.type === "image" ? [tool("media", "Replace", () => replaceSheet(L))] : []),
+  const swaps = L.type === "image" || L.type === "video";
+  row(swaps ? "main four" : "main",
+    ...(swaps ? [tool("media", "Replace", () => replaceSheet(L))] : []),
     L.type === "group" ? tool("group", "Edit Group", () => enterGroup(L)) : L.type === "video" ? tool("media", "Video", () => open_("Video")) : tool("fill", "Color & Fill", () => open_("Color & Fill")),
     tool("border", "Border & Shadow", () => open_("Border & Shadow")),
     tool("blend", "Blending & Opacity", () => open_("Blending & Opacity")));
@@ -1876,32 +1899,75 @@ function qrSheet(){
 /* A new photo in the place of an old one: position, animation, effects and timing all stay. */
 let replacing = null;
 function replaceSheet(L){
-  const pickIt = fill => { closeSheet(); replacing = {id:L.id, fill}; $("replaceInput").click(); };
-  sheet(h("h3", {textContent:"Replace photo"}), h("small", {textContent:"Its place, size, animation and timing stay as they are."}),
-    button("Fill the same frame (edges may be cut)", () => pickIt(true), {className:"big go"}),
-    button("Show the whole picture", () => pickIt(false), {className:"big"}),
+  const video = L.type === "video";
+  const pickIt = fill => { closeSheet(); replacing = {id:L.id, fill}; $(video ? "replaceVideoInput" : "replaceInput").click(); };
+  sheet(h("h3", {textContent:video ? "Replace video" : "Replace photo"}), h("small", {textContent:"Its place, size, animation and timing stay as they are."}),
+    button("Fill the same frame (you choose the part)", () => pickIt(true), {className:"big go"}),
+    button(video ? "Show the whole video" : "Show the whole picture", () => pickIt(false), {className:"big"}),
     button("Cancel", closeSheet, {className:"big"}));
 }
+// Lets the user move and zoom a picture inside the frame it has to fill.
+// done gets the chosen part as fractions of the picture.
+function cropSheet(source, sw, sh, frame, done){
+  const bw = Math.min(sw, sh * frame), bh = bw / frame;
+  let z = 1, cx = sw / 2, cy = sh / 2;
+  const cw = Math.round(Math.min(300, 300 * frame)), ch = Math.max(1, Math.round(cw / frame));
+  const c = h("canvas", {id:"cropper", width:cw * 2, height:ch * 2}), g = c.getContext("2d");
+  c.style.width = cw + "px"; c.style.height = ch + "px";
+  const part = () => {
+    const w = bw / z, hh = bh / z;
+    cx = clamp(cx, w / 2, sw - w / 2); cy = clamp(cy, hh / 2, sh - hh / 2);
+    return {x:cx - w / 2, y:cy - hh / 2, w, h:hh};
+  };
+  const paint_ = () => { const p = part(); g.clearRect(0, 0, c.width, c.height); g.drawImage(source, p.x, p.y, p.w, p.h, 0, 0, c.width, c.height); };
+  const zoom = h("input", {id:"cropZoom", type:"range", min:1, max:4, step:.01, value:1, oninput:e => { z = +e.target.value; paint_(); }});
+  const fingers = new Map();
+  const spread = () => { const [p, q] = [...fingers.values()]; return Math.hypot(p.x - q.x, p.y - q.y); };
+  c.onpointerdown = e => { c.setPointerCapture(e.pointerId); fingers.set(e.pointerId, {x:e.clientX, y:e.clientY}); };
+  c.onpointermove = e => {
+    const was = fingers.get(e.pointerId);
+    if (!was) return;
+    const before = fingers.size === 2 ? spread() : 0;
+    fingers.set(e.pointerId, {x:e.clientX, y:e.clientY});
+    if (fingers.size === 1) {
+      // the picture follows the finger
+      const each = bw / z / c.getBoundingClientRect().width;
+      cx -= (e.clientX - was.x) * each; cy -= (e.clientY - was.y) * each;
+    } else if (before) { z = clamp(z * spread() / before, 1, 4); zoom.value = z; }
+    paint_();
+  };
+  c.onpointerup = c.onpointercancel = e => fingers.delete(e.pointerId);
+  const form = h("div", {}, h("h3", {textContent:"Choose the part to keep"}), h("small", {textContent:"Drag to move. Pinch or use the slider to zoom."}), c);
+  field(form, "Zoom", zoom);
+  form.append(button("Use this part", () => { const p = part(); closeSheet(); done({x:p.x / sw, y:p.y / sh, w:p.w / sw, h:p.h / sh}); }, {className:"big go", id:"cropDone"}),
+    button("Cancel", closeSheet, {className:"big"}));
+  sheet(form); paint_();
+}
+// the whole picture or video keeps the longer side of the old one
+function fitWhole(L, w, hh){ const k = Math.max(L.w, L.h) / Math.max(w, hh); L.w = +(w * k).toFixed(1); L.h = +(hh * k).toFixed(1); }
 async function replacePhoto(f){
   const want = replacing, L = want && P.layers.find(l => l.id === want.id);
   replacing = null;
   if (!L || !f) return;
-  let made;
-  try { made = await importImage(f, want.fill ? L.w / L.h : 0); } catch (e) { return status("Could not read this picture."); }
-  act(() => {
-    L.asset = made.id;
-    // the whole picture keeps the longer side of the old one
-    if (!want.fill) { const k = Math.max(L.w, L.h) / Math.max(made.w, made.h); L.w = +(made.w * k).toFixed(1); L.h = +(made.h * k).toFixed(1); }
-  })();
+  const put = async rect => {
+    let made;
+    try { made = await importImage(f, rect); } catch (e) { return status("Could not read this picture."); }
+    const now = P.layers.find(l => l.id === want.id);
+    if (now) act(() => { now.asset = made.id; if (!rect) fitWhole(now, made.w, made.h); })();
+  };
+  if (!want.fill) return put();
+  let im;
+  try { im = await loadImage(await readFile(f, "readAsDataURL")); } catch (e) { return status("Could not read this picture."); }
+  cropSheet(im, im.width, im.height, L.w / L.h, put);
 }
-// With a frame (width / height) the middle of the picture is cut to that shape.
-async function importImage(f, frame){
-  const url = await readFile(f, "readAsDataURL"), im = new Image();
-  await new Promise((ok, no) => { im.onload = ok; im.onerror = no; im.src = url; });
-  const w = frame ? Math.min(im.width, im.height * frame) : im.width, hh = frame ? Math.min(im.height, im.width / frame) : im.height;
+const loadImage = url => new Promise((ok, no) => { const im = new Image(); im.onload = () => ok(im); im.onerror = no; im.src = url; });
+// rect is the part to keep, in fractions of the picture; without it the whole picture is kept
+async function importImage(f, rect = {x:0, y:0, w:1, h:1}){
+  const im = await loadImage(await readFile(f, "readAsDataURL"));
+  const w = im.width * rect.w, hh = im.height * rect.h;
   const k = Math.min(1, 1440 / Math.max(w, hh));
   const c = h("canvas", {width:Math.max(1, Math.round(w * k)), height:Math.max(1, Math.round(hh * k))});
-  c.getContext("2d").drawImage(im, (im.width - w) / 2, (im.height - hh) / 2, w, hh, 0, 0, c.width, c.height);
+  c.getContext("2d").drawImage(im, im.width * rect.x, im.height * rect.y, w, hh, 0, 0, c.width, c.height);
   const id = uid(); assets[id] = c.toDataURL(f.type === "image/png" ? "image/png" : "image/jpeg", .88);
   return {id, w:c.width, h:c.height};
 }
@@ -1925,7 +1991,8 @@ function loadVideo(url){
     v.src = url;
   });
 }
-async function addVideo(blob, type, seconds){
+// With a target, the new video takes the place of that layer's video.
+async function addVideo(blob, type, seconds, target){
   let url = await readFile(blob, "readAsDataURL");
   // some phones give no type for a video file
   if (!VIDEO_TYPES.test(url)) url = `data:video/${type};base64,` + url.slice(url.indexOf(",") + 1);
@@ -1934,6 +2001,7 @@ async function addVideo(blob, type, seconds){
   const length = Number.isFinite(probe.duration) ? probe.duration : seconds;
   if (!length) return status("This phone cannot play that video.");
   const id = uid(); assets[id] = url;
+  if (target) return swapVideo(target, id, probe, +length.toFixed(2));
   const [W, H] = stageSize(P), k = Math.min(W / probe.videoWidth, H / probe.videoHeight), start = +clamp(T, 0, P.duration - .5).toFixed(2);
   add("video", {name:"Video", asset:id, w:Math.round(probe.videoWidth * k), h:Math.round(probe.videoHeight * k), srcLen:+length.toFixed(2),
     end:+Math.min(P.duration, start + length).toFixed(2)});
@@ -2003,9 +2071,37 @@ async function shrinkFast(source, from, seconds, note, stopped){
   }
   return {blob:new Blob(pieces, {type:"video/mp4"}), kind:"mp4", seconds};
 }
-function bigVideo(source){
+function swapVideo(target, id, probe, length){
+  const L = P.layers.find(l => l.id === target.id);
+  if (!L) return;
+  const put = rect => {
+    const now = P.layers.find(l => l.id === target.id);
+    if (!now) return;
+    act(() => {
+      Object.assign(now, {asset:id, srcLen:length, trimIn:0, cropX:0, cropY:0, cropW:1, cropH:1});
+      if (rect) Object.assign(now, {cropX:+rect.x.toFixed(4), cropY:+rect.y.toFixed(4), cropW:+rect.w.toFixed(4), cropH:+rect.h.toFixed(4)});
+      else fitWhole(now, probe.videoWidth, probe.videoHeight);
+    })();
+    status(sourceAt(now, now.end - now.start) > length + .1 ? "Video replaced. It is shorter than the layer, so its last frame stays on screen." : "Video replaced.");
+  };
+  if (target.fill) cropSheet(probe, probe.videoWidth, probe.videoHeight, L.w / L.h, put); else put();
+}
+// A video too large to keep as it is gets cut and made smaller first.
+async function takeVideo(f, target){
+  pause();
+  const kind = /\.webm$/i.test(f.name) ? "webm" : "mp4";
+  if (f.size <= MAX_VIDEO) return addVideo(f, kind, 0, target);
+  if (!window.MediaRecorder) return status("Video file is larger than 30 MB.");
+  let source;
+  try { source = await loadVideo(URL.createObjectURL(f)); } catch (err) { return status("This phone cannot play that video."); }
+  if (!Number.isFinite(source.duration)) return status("This phone cannot read the length of that video.");
+  bigVideo(source, target);
+}
+function bigVideo(source, target){
   const total = source.duration, most = Math.min(120, total);
-  let from = 0, busy = false, cancelled = false, keep = Math.min(most, Math.max(1, Math.ceil(P.duration - T)));
+  // a replacement starts with as much as the layer it goes into can show
+  const old = target && P.layers.find(l => l.id === target.id);
+  let from = 0, busy = false, cancelled = false, keep = Math.min(most, Math.max(1, Math.ceil(old ? sourceAt({...old, trimIn:0}, old.end - old.start) : P.duration - T)));
   const note = h("small", {textContent:`It is ${Math.round(total)} s long. ${native?.shrinkVideo ? "A shorter part is quicker and keeps better quality. You may use other apps while it is prepared." : "Preparing takes as long as the part you keep, and a shorter part keeps better quality. Keep the app open while it is prepared."}`});
   const form = h("div", {}, h("h3", {textContent:"Large video"}), note);
   if (total > most) field(form, "Start at second", h("input", {type:"number", min:0, max:Math.floor(total - 1), value:0, oninput:e => from = clamp(+e.target.value || 0, 0, total - 1)}));
@@ -2022,7 +2118,7 @@ function bigVideo(source){
       if (gone()) return;
       closeSheet();
       if (made.blob.size > MAX_VIDEO) return status("The video is still too large. Choose a later start point.");
-      await addVideo(made.blob, made.kind, made.seconds);
+      await addVideo(made.blob, made.kind, made.seconds, target);
     } catch (err) { closeSheet(); status("This phone could not make the video smaller."); }
     finally { awake(false); }
   }, {className:"big"});
@@ -2030,17 +2126,13 @@ function bigVideo(source){
   sheet(form);
 }
 $("replaceInput").onchange = e => { const f = e.target.files[0]; e.target.value = ""; replacePhoto(f); };
-$("videoInput").onchange = async e => {
+$("videoInput").onchange = e => {
   const f = e.target.files[0]; e.target.value = "";
-  if (!f || screen !== "editor") return;
-  pause();
-  const kind = /\.webm$/i.test(f.name) ? "webm" : "mp4";
-  if (f.size <= MAX_VIDEO) return addVideo(f, kind);
-  if (!window.MediaRecorder) return status("Video file is larger than 30 MB.");
-  let source;
-  try { source = await loadVideo(URL.createObjectURL(f)); } catch (err) { return status("This phone cannot play that video."); }
-  if (!Number.isFinite(source.duration)) return status("This phone cannot read the length of that video.");
-  bigVideo(source);
+  if (f && screen === "editor") takeVideo(f);
+};
+$("replaceVideoInput").onchange = e => {
+  const f = e.target.files[0], want = replacing; e.target.value = ""; replacing = null;
+  if (f && want && screen === "editor") takeVideo(f, want);
 };
 $("musicInput").onchange = async e => {
   const f = e.target.files[0]; e.target.value = "";

@@ -128,7 +128,7 @@ function addKey(p, t, v, curve = CURVES.Smooth){
 /* ---------- layers, presets, templates ---------- */
 function newLayer(type, extra = {}){
   const L = {id:uid(), type, name:type, hidden:false, start:0, end:8, text:"Your text", font:"serif", size:64, bold:false, italic:false, align:"center",
-    shape:"square", w:240, h:240, asset:"", fill:"solid", color:"#ffffff", color2:"#f2c76e", alpha:1, gtype:"linear", gx1:0, gy1:-.5, gx2:0, gy2:.5, speed:1, trimIn:0, vol:1, srcLen:0, morph:[], mids:[], mask:"none", media:"", tinted:false, links:[],
+    shape:"square", w:240, h:240, asset:"", fill:"solid", color:"#ffffff", color2:"#f2c76e", alpha:1, gtype:"linear", gx1:0, gy1:-.5, gx2:0, gy2:.5, speed:1, trimIn:0, vol:1, srcLen:0, cropX:0, cropY:0, cropW:1, cropH:1, morph:[], mids:[], mask:"none", media:"", tinted:false, links:[],
     stroke:0, strokeColor:"#f2c76e", cap:"round", join:"round", dash:"solid", strokeAlign:"center", startHead:"none", endHead:"none",
     shadow:12, shadowOn:false, shadowColor:"#000000", shadowAlpha:.8, shx:0, shy:6, flipX:false, flipY:false, blend:"source-over", fx:[]};
   for (const k in TRANSFORM) L[k] = prop(TRANSFORM[k][3]);
@@ -210,6 +210,53 @@ function template(kind){
   return p;
 }
 
+/* ---------- one tap colour themes ---------- */
+const THEMES = [
+  {name:"Maroon & Gold", bg1:"#2a0f1d", bg2:"#6e2440", accent:"#f2c76e", accent2:"#ff9bb3", ink:"#ffffff"},
+  {name:"Royal Blue", bg1:"#08153a", bg2:"#1d3f8a", accent:"#ffd36b", accent2:"#7fd4ff", ink:"#ffffff"},
+  {name:"Emerald", bg1:"#05261f", bg2:"#0f5c4a", accent:"#f4d98c", accent2:"#7ff0c2", ink:"#ffffff"},
+  {name:"Ivory", bg1:"#fbf5ea", bg2:"#efe0c4", accent:"#9a6a12", accent2:"#a8324a", ink:"#2b2118"},
+  {name:"Blush Pink", bg1:"#fde8ee", bg2:"#f6c4d3", accent:"#b02a5b", accent2:"#7a3fa0", ink:"#3a1c2a"},
+  {name:"Midnight", bg1:"#050507", bg2:"#1c1c28", accent:"#e8c97a", accent2:"#8fa8ff", ink:"#ffffff"},
+  {name:"Purple Night", bg1:"#1b0b33", bg2:"#53238a", accent:"#ffd166", accent2:"#ff7ac6", ink:"#ffffff"},
+  {name:"Sunset", bg1:"#3b0d2e", bg2:"#b23a2e", accent:"#ffd98a", accent2:"#ffb3d1", ink:"#ffffff"}
+];
+const rgbOf = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16) / 255);
+const lightness = c => { const [r, g, b] = rgbOf(c); return .299 * r + .587 * g + .114 * b; };
+const colourful = c => { const v = rgbOf(c); return Math.max(...v) - Math.min(...v) > .2; };
+function hueOf(c){
+  const [r, g, b] = rgbOf(c), hi = Math.max(r, g, b), d = hi - Math.min(r, g, b);
+  return 60 * (hi === r ? ((g - b) / d + 6) % 6 : hi === g ? (b - r) / d + 2 : (r - g) / d + 4);
+}
+// Calls fn for every colour a layer draws with, and keeps what it returns.
+function eachColour(layers, fn){
+  for (const L of layers) {
+    if (L.type !== "group" && L.type !== "camera" && L.type !== "video") {
+      for (const key of ["color", "color2", "strokeColor"]) L[key] = fn(L[key], L, key);
+      for (const m of L.mids) m.c = fn(m.c, L, "mid");
+      for (const k of L.colorKeys.k) k.v = fn(k.v, L, "key");
+    }
+    if (L.children) eachColour(L.children, fn);
+  }
+}
+// Colourful things take the theme's accents. White, black and grey things stay readable:
+// what stood out against the old background becomes the ink, the rest the background colour.
+function applyTheme(p, t){
+  const oldLight = p.bg !== "none" && (lightness(p.bg1) + lightness(p.bg === "gradient" ? p.bg2 : p.bg1)) / 2 > .5;
+  // the accent is the hue the card uses most
+  const seen = [];
+  if (colourful(p.particleColor)) seen.push(hueOf(p.particleColor));
+  eachColour(p.layers, (c, L, key) => {
+    if (colourful(c) && (key === "color" && L.fill !== "none" || key === "strokeColor" && L.stroke)) seen.push(hueOf(c));
+    return c;
+  });
+  const apart = (a, b) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b));
+  let main = seen[0] ?? 40, most = 0;
+  for (const hue of seen) { const n = seen.filter(o => apart(o, hue) < 30).length; if (n > most) { most = n; main = hue; } }
+  eachColour(p.layers, c => colourful(c) ? apart(hueOf(c), main) < 30 ? t.accent : t.accent2 : (lightness(c) > .5) !== oldLight ? t.ink : t.bg1);
+  Object.assign(p, {bg1:t.bg1, bg2:t.bg2, particleColor:t.accent});
+}
+
 /* ---------- checking untrusted files ---------- */
 // Rebuilds a project from known fields only, with checked types and ranges.
 function sanitize(s, rawAssets){
@@ -248,7 +295,8 @@ function sanitize(s, rawAssets){
       font:one(l.font, FONTS, "serif"), size:num(l.size, 10, 300, 64), bold:bool(l.bold), italic:bool(l.italic),
       shape:one(l.shape, [...SHAPES, ...OPEN_SHAPES, "path", ...Object.keys(ELEMENTS)], "square"), align:one(l.align, ALIGNS, "center"), w:num(l.w, 4, 2000, 240), h:num(l.h, 4, 2000, 240),
       asset:assets[l.asset]?.startsWith(l.type === "video" ? "data:video/" : "data:image/") ? l.asset : "",
-      speed:num(l.speed, .1, 4, 1), trimIn:num(l.trimIn, 0, 3600, 0), vol:num(l.vol, 0, 1, 1), srcLen:num(l.srcLen, 0, 3600, 0), fill:one(l.fill, [...FILLS, "media"], "solid"), alpha:num(l.alpha, 0, 1, 1), tinted:bool(l.tinted),
+      speed:num(l.speed, .1, 4, 1), trimIn:num(l.trimIn, 0, 3600, 0), vol:num(l.vol, 0, 1, 1), srcLen:num(l.srcLen, 0, 3600, 0),
+      cropX:num(l.cropX, 0, 1, 0), cropY:num(l.cropY, 0, 1, 0), cropW:num(l.cropW, .01, 1, 1), cropH:num(l.cropH, .01, 1, 1), fill:one(l.fill, [...FILLS, "media"], "solid"), alpha:num(l.alpha, 0, 1, 1), tinted:bool(l.tinted),
       // ids of the cameras that move this layer; "*" (also what older files meant by "linked") is every camera
       links:bool(l.linked) ? ["*"] : [...new Set((Array.isArray(l.links) ? l.links : String(l.links ?? "").split(",")).filter(v => /^(\*|i[a-z0-9]{1,30})$/.test(v)))].slice(0, 20),
       media:assets[l.media]?.startsWith("data:image/") ? l.media : "", gtype:one(l.gtype, ["linear","radial","sweep"], "linear"),

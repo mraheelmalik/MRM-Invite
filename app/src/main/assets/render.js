@@ -660,7 +660,10 @@ function paintLayer(g, L, m, T, assets, k, view, blend){
       if (im) {
         if (m.chroma) im = L.type === "image" ? chromaKey(im, L.asset, ...m.chroma) : keyFrame(im, ...m.chroma);
         if (L.tinted && L.type === "image") im = tintImage(im, L, T, assets);
-        g.drawImage(im, -L.w/2, -L.h/2, L.w, L.h);
+        if (L.type === "video" && (L.cropW < 1 || L.cropH < 1)) {
+          const iw = im.videoWidth || im.width, ih = im.videoHeight || im.height;
+          g.drawImage(im, L.cropX * iw, L.cropY * ih, L.cropW * iw, L.cropH * ih, -L.w/2, -L.h/2, L.w, L.h);
+        } else g.drawImage(im, -L.w/2, -L.h/2, L.w, L.h);
         if (L.stroke) {
           const by = L.strokeAlign === "outside" ? L.stroke / 2 : L.strokeAlign === "inside" ? -L.stroke / 2 : 0;
           g.setLineDash(dashOf(L)); g.strokeRect(-L.w/2 - by, -L.h/2 - by, L.w + by * 2, L.h + by * 2);
@@ -702,7 +705,9 @@ function render(canvas, p, assets, T, selected){
       for (let i = 0; i < 60; i++) {
         g.save();
         g.translate(ox * W + (i * 104.9) % W - W/2 + Math.sin(T * 1.3 + i) * 22, oy * tall + ((i * 181.3) + T * (45 + (i % 7) * 12)) % tall - H/2 - 40);
-        g.rotate(T * (1 + i % 3) + i); g.globalAlpha = .6; g.fillStyle = i % 3 ? p.particleColor : "#ffffff";
+        g.rotate(T * (1 + i % 3) + i); g.globalAlpha = .6;
+        // white flakes would vanish on a light background
+        g.fillStyle = i % 3 || p.bg !== "none" && lightness(p.bg1) > .7 ? p.particleColor : "#ffffff";
         if (p.particles === "confetti") g.fillRect(-6, -3, 12, 7);
         else { g.beginPath(); g.ellipse(0, 0, p.particles === "snow" ? 4 : 8, 4, 0, 0, 7); g.fill(); }
         g.restore();
