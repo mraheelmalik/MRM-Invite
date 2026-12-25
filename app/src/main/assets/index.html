@@ -42,6 +42,8 @@ button:disabled{opacity:.3}
 .midrow{display:flex;gap:8px;align-items:center;margin:6px 0}.midrow input{flex:1;min-width:0}.midrow .stop{flex:0 0 36px;height:36px;border:2px solid #fff;border-radius:4px}
 #sheet .ruler-row .tag,#sheet .ruler-row .num{color:#fff}
 .modeSide{justify-content:flex-start;gap:2px;overflow-y:auto}.modeSide button{flex:1 1 0;min-height:30px}
+#guestActions{display:flex;gap:8px;padding:6px 10px 0;flex:none}#guestActions:empty{display:none}
+#guestActions button{flex:1;background:#31f5ad;color:#10131f;border-radius:10px;min-height:42px;font-weight:700;font-size:13px}
 #status{position:absolute;left:8px;right:8px;top:52px;text-align:center;color:#31f5ad;font-size:12px;pointer-events:none;text-shadow:0 0 4px #000;z-index:9}
 #timeline{flex:0 1 150px;min-height:96px;overflow:hidden auto;position:relative;touch-action:pan-y}
 .flag{position:absolute;top:0;width:9px;height:14px;margin-left:-4px;background:#f2c76e;clip-path:polygon(0 0,100% 0,100% 60%,50% 100%,0 60%);pointer-events:none}
@@ -271,6 +273,7 @@ svg{width:22px;height:22px;vertical-align:middle}
 <section id="viewer" class="screen" hidden>
   <div class="top"><button id="viewBack" data-icon="back" aria-label="Back"></button><input id="viewTitle" dir="auto" readonly aria-label="Card name"></div>
   <div id="viewStage"><canvas id="viewCard"></canvas></div>
+  <div id="guestActions"></div>
   <div class="transport"><button id="viewPlay" data-icon="play" aria-label="Play"></button><button id="viewReplay" aria-label="Replay">↻</button></div>
 </section>
 

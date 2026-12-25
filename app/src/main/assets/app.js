@@ -94,6 +94,28 @@ function travel(from, to){
 const act = fn => () => { pause(); fn(); commit(); refresh(); };
 
 /* ---------- screens ---------- */
+/* ---------- the buttons under a received card ---------- */
+// The phone's own map, calendar or WhatsApp does the work; without the app, a web page.
+function guestOpen(kind, value, title, start){
+  if (native) return native.openAction(kind, value, title, start);
+  const url = kind === "map" ? mapLink(value) : kind === "rsvp" ? "https://wa.me/" + value + "?text=" + encodeURIComponent(title) : "";
+  if (url) window.open(url, "_blank", "noopener"); else status("Open the card in the app to use this.");
+}
+const mapLink = place => /^https?:\/\//i.test(place) ? place : "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(place);
+function rsvpSheet(){
+  const say = text => () => { closeSheet(); guestOpen("rsvp", P.rsvp, text + " (" + P.name + ")", 0); };
+  sheet(h("h3", {textContent:"RSVP"}), h("small", {textContent:"WhatsApp opens with your answer written. You press send."}),
+    button("Yes, I will come", say("Yes, I will come."), {className:"big go"}),
+    button("Sorry, I cannot come", say("Sorry, I cannot come."), {className:"big"}),
+    button("Cancel", closeSheet, {className:"big"}));
+}
+function guestButtons(){
+  const row_ = $("guestActions");
+  row_.replaceChildren();
+  if (P.place) row_.append(button("Location", () => guestOpen("map", P.place, P.name, 0), {id:"goPlace"}));
+  if (P.event) row_.append(button("Add to calendar", () => guestOpen("calendar", P.place, P.name, P.event), {id:"goCalendar"}));
+  if (P.rsvp) row_.append(button("RSVP", rsvpSheet, {id:"goRsvp"}));
+}
 function show(name){
   pause(); closeSheet();
   screen = name;
@@ -178,8 +200,15 @@ function settingsSheet(){
   choose(form, "Opening", OPENINGS.map(Cap), Cap(P.opening), v => { P.opening = v.toLowerCase(); done(); });
   field(form, "Opening text", h("input", {type:"text", id:"openingText", dir:"auto", maxLength:40, value:P.openingText, onchange:e => { P.openingText = e.target.value; done(); }}));
   form.append(button("Preview opening", () => { if (P.opening === "none") return status("Choose an opening first."); closeSheet(); pause(); setTime(0); play(); }, {className:"big", id:"previewOpening"}));
-  if (P.event) field(form, "Countdown date", h("input", {type:"datetime-local", value:localStamp(P.event), onchange:e => {
-    const ms = new Date(e.target.value).getTime(); if (ms) { setEvent(ms); done(); }
+  form.append(h("h3", {textContent:"Guest buttons"}), h("small", {textContent:"Whoever opens the card gets a button for each one you fill in."}));
+  field(form, "Event date", h("input", {type:"datetime-local", id:"eventDate", value:P.event ? localStamp(P.event) : "", onchange:e => {
+    setEvent(new Date(e.target.value).getTime() || 0); done();
+  }}));
+  field(form, "Location", h("input", {type:"text", id:"place", dir:"auto", maxLength:200, placeholder:"Venue address or a map link", value:P.place, onchange:e => { P.place = e.target.value.trim(); done(); }}));
+  field(form, "RSVP WhatsApp", h("input", {type:"tel", id:"rsvp", maxLength:24, placeholder:"+92 300 1234567", value:P.rsvp ? "+" + P.rsvp : "", onchange:e => {
+    const v = digitsOf(e.target.value).trim(), number = /^(\+|00)/.test(v) ? waNumber(v, "") : "";
+    if (v && !number) return status("Start the number with the country code, like +92.");
+    P.rsvp = number; done();
   }}));
   choose(form, "Ratio", Object.keys(RATIOS), P.ratio, v => { P.ratio = v; done(); });
   choose(form, "Resolution", RESOLUTIONS.map(r => r + "p"), P.res + "p", v => { P.res = parseInt(v); done(); });
@@ -2496,7 +2525,7 @@ async function openText(text){
       const r = fromMrm(text); // view only: never saved as a draft
       if (screen === "editor") await saveDraft();
       draftId = ""; sel = ""; P = r.project; assets = r.assets; T = 0; audio.dataset.id = "?";
-      show("viewer"); $("viewTitle").value = P.name; draw();
+      show("viewer"); $("viewTitle").value = P.name; guestButtons(); draw();
       // a card with a cover waits to be tapped open
       if (P.opening === "none") play();
     } else {

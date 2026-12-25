@@ -179,7 +179,7 @@ const musicGain = (p, t) => clamp(p.vol * (p.fadeIn ? clamp(t / p.fadeIn, 0, 1) 
 
 function newProject(o = {}){
   return {name:"New Project", ratio:"9:16", res:720, fps:30, duration:8, bg:"gradient", bg1:"#2a0f1d", bg2:"#6e2440",
-    particles:"none", particleColor:"#f2c76e", music:"", musicSpeed:1, vol:1, fadeIn:0, fadeOut:0, musicStart:0, marks:[], decor:"", event:0, opening:"none", openingText:"You're invited", layers:[], ...o};
+    particles:"none", particleColor:"#f2c76e", music:"", musicSpeed:1, vol:1, fadeIn:0, fadeOut:0, musicStart:0, marks:[], decor:"", event:0, opening:"none", openingText:"You're invited", place:"", rsvp:"", layers:[], ...o};
 }
 const TEMPLATES = {wedding:"Wedding", birthday:"Birthday", mehndi:"Mehndi", nikah:"Nikah (Urdu)", walima:"Walima (Urdu)", eid:"Eid Mubarak", aqiqah:"Aqiqah"};
 function template(kind){
@@ -305,6 +305,7 @@ function sanitize(s, rawAssets){
     res:one(+s.res, RESOLUTIONS, 720), fps:one(+s.fps, RATES, 30), duration, bg:one(s.bg, FILLS, "gradient"),
     bg1:color(s.bg1, base.bg1), bg2:color(s.bg2, base.bg2), particles:one(s.particles, PARTICLES, "none"),
     particleColor:color(s.particleColor, base.particleColor), decor:color(s.decor, ""), event:num(s.event, 0, 4e12, 0), opening:one(s.opening, OPENINGS, "none"), openingText:str(s.openingText, 40, base.openingText),
+    place:str(s.place, 200), rsvp:/^[0-9]{8,15}$/.test(s.rsvp) ? String(s.rsvp) : "",
     music:assets[s.music]?.startsWith("data:audio/") ? s.music : "",
     vol:num(s.vol, 0, 1, 1), fadeIn:num(s.fadeIn, 0, 10, 0), fadeOut:num(s.fadeOut, 0, 10, 0), musicStart:num(s.musicStart, 0, 600, 0), musicSpeed:num(s.musicSpeed, .25, 4, 1)});
   // bookmarks: a list, or "1,2.5" when read from XML

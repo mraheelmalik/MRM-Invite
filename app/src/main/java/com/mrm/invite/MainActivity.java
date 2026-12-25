@@ -6,6 +6,7 @@ import android.content.ClipData;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import android.provider.CalendarContract;
 import android.util.Base64;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
@@ -286,6 +287,12 @@ public class MainActivity extends Activity {
             }
         }
 
+        // The buttons under a received card. The values come from that card, so they are checked here.
+        @JavascriptInterface
+        public void openAction(String kind, String value, String title, double start) {
+            runOnUiThread(() -> guestAction(kind, value, title, (long) start));
+        }
+
         // action: "save", "share", "video" (ask which of the two) or "wa:<number>"
         @JavascriptInterface
         public void finishFile(String action, String mime) {
@@ -309,6 +316,41 @@ public class MainActivity extends Activity {
                         .setNegativeButton("Save", (d, w) -> save(file, mime))
                         .show();
             });
+        }
+    }
+
+    private void guestAction(String kind, String value, String title, long start) {
+        if ("calendar".equals(kind)) {
+            Intent add = new Intent(Intent.ACTION_INSERT)
+                    .setData(CalendarContract.Events.CONTENT_URI)
+                    .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, start)
+                    .putExtra(CalendarContract.EXTRA_EVENT_END_TIME, start + 3 * 60 * 60 * 1000L)
+                    .putExtra(CalendarContract.Events.TITLE, title)
+                    .putExtra(CalendarContract.Events.EVENT_LOCATION, value);
+            view(add, "No calendar app was found");
+        } else if ("rsvp".equals(kind) && value.matches("[0-9]{8,15}")) {
+            Uri chat = Uri.parse("https://wa.me/" + value + "?text=" + Uri.encode(title));
+            view(new Intent(Intent.ACTION_VIEW, chat), "Could not open WhatsApp");
+        } else if ("map".equals(kind)) {
+            if (value.regionMatches(true, 0, "http://", 0, 7) || value.regionMatches(true, 0, "https://", 0, 8)) {
+                // a link inside a card from someone else: show it before going there
+                new AlertDialog.Builder(this)
+                        .setTitle("Open this link?")
+                        .setMessage(value)
+                        .setPositiveButton("Open", (d, w) -> view(new Intent(Intent.ACTION_VIEW, Uri.parse(value).normalizeScheme()), "Could not open the link"))
+                        .setNegativeButton("Cancel", null)
+                        .show();
+            } else {
+                view(new Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(value))), "No map app was found");
+            }
+        }
+    }
+
+    private void view(Intent intent, String problem) {
+        try {
+            startActivity(intent);
+        } catch (RuntimeException e) {
+            toast(problem);
         }
     }
 
