@@ -128,7 +128,7 @@ function addKey(p, t, v, curve = CURVES.Smooth){
 /* ---------- layers, presets, templates ---------- */
 function newLayer(type, extra = {}){
   const L = {id:uid(), type, name:type, hidden:false, start:0, end:8, text:"Your text", font:"serif", size:64, bold:false, italic:false, align:"center",
-    shape:"square", w:240, h:240, asset:"", fill:"solid", color:"#ffffff", color2:"#f2c76e", alpha:1, gtype:"linear", gx1:0, gy1:-.5, gx2:0, gy2:.5, speed:1, trimIn:0, vol:1, srcLen:0, cropX:0, cropY:0, cropW:1, cropH:1, morph:[], mids:[], mask:"none", media:"", tinted:false, links:[],
+    shape:"square", w:240, h:240, asset:"", fill:"solid", color:"#ffffff", color2:"#f2c76e", alpha:1, gtype:"linear", gx1:0, gy1:-.5, gx2:0, gy2:.5, speed:1, trimIn:0, vol:1, srcLen:0, cropX:0, cropY:0, cropW:1, cropH:1, wash:"#000000", washA:0, keepColours:false, morph:[], mids:[], mask:"none", media:"", tinted:false, links:[],
     stroke:0, strokeColor:"#f2c76e", cap:"round", join:"round", dash:"solid", strokeAlign:"center", startHead:"none", endHead:"none",
     shadow:12, shadowOn:false, shadowColor:"#000000", shadowAlpha:.8, shx:0, shy:6, flipX:false, flipY:false, blend:"source-over", fx:[]};
   for (const k in TRANSFORM) L[k] = prop(TRANSFORM[k][3]);
@@ -179,7 +179,7 @@ const musicGain = (p, t) => clamp(p.vol * (p.fadeIn ? clamp(t / p.fadeIn, 0, 1) 
 
 function newProject(o = {}){
   return {name:"New Project", ratio:"9:16", res:720, fps:30, duration:8, bg:"gradient", bg1:"#2a0f1d", bg2:"#6e2440",
-    particles:"none", particleColor:"#f2c76e", music:"", musicSpeed:1, vol:1, fadeIn:0, fadeOut:0, musicStart:0, marks:[], layers:[], ...o};
+    particles:"none", particleColor:"#f2c76e", music:"", musicSpeed:1, vol:1, fadeIn:0, fadeOut:0, musicStart:0, marks:[], decor:"", event:0, layers:[], ...o};
 }
 const TEMPLATES = {wedding:"Wedding", birthday:"Birthday", mehndi:"Mehndi", nikah:"Nikah (Urdu)", walima:"Walima (Urdu)", eid:"Eid Mubarak", aqiqah:"Aqiqah"};
 function template(kind){
@@ -212,21 +212,34 @@ function template(kind){
 
 /* ---------- one tap colour themes ---------- */
 const THEMES = [
-  {name:"Maroon & Gold", bg1:"#2a0f1d", bg2:"#6e2440", accent:"#f2c76e", accent2:"#ff9bb3", ink:"#ffffff"},
-  {name:"Royal Blue", bg1:"#08153a", bg2:"#1d3f8a", accent:"#ffd36b", accent2:"#7fd4ff", ink:"#ffffff"},
-  {name:"Emerald", bg1:"#05261f", bg2:"#0f5c4a", accent:"#f4d98c", accent2:"#7ff0c2", ink:"#ffffff"},
-  {name:"Ivory", bg1:"#fbf5ea", bg2:"#efe0c4", accent:"#9a6a12", accent2:"#a8324a", ink:"#2b2118"},
-  {name:"Blush Pink", bg1:"#fde8ee", bg2:"#f6c4d3", accent:"#b02a5b", accent2:"#7a3fa0", ink:"#3a1c2a"},
-  {name:"Midnight", bg1:"#050507", bg2:"#1c1c28", accent:"#e8c97a", accent2:"#8fa8ff", ink:"#ffffff"},
-  {name:"Purple Night", bg1:"#1b0b33", bg2:"#53238a", accent:"#ffd166", accent2:"#ff7ac6", ink:"#ffffff"},
-  {name:"Sunset", bg1:"#3b0d2e", bg2:"#b23a2e", accent:"#ffd98a", accent2:"#ffb3d1", ink:"#ffffff"}
+  {name:"Maroon & Gold", bg1:"#2a0f1d", bg2:"#6e2440", accent:"#f2c76e", ink:"#ffffff"},
+  {name:"Royal Blue", bg1:"#08153a", bg2:"#1d3f8a", accent:"#ffd36b", ink:"#ffffff"},
+  {name:"Emerald", bg1:"#05261f", bg2:"#0f5c4a", accent:"#f4d98c", ink:"#ffffff"},
+  {name:"Ivory", bg1:"#fbf5ea", bg2:"#efe0c4", accent:"#9a6a12", ink:"#2b2118"},
+  {name:"Blush Pink", bg1:"#fde8ee", bg2:"#f6c4d3", accent:"#b02a5b", ink:"#3a1c2a"},
+  {name:"Midnight", bg1:"#050507", bg2:"#1c1c28", accent:"#e8c97a", ink:"#ffffff"},
+  {name:"Purple Night", bg1:"#1b0b33", bg2:"#53238a", accent:"#ffd166", ink:"#ffffff"},
+  {name:"Sunset", bg1:"#3b0d2e", bg2:"#b23a2e", accent:"#ffd98a", ink:"#ffffff"}
 ];
 const rgbOf = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16) / 255);
 const lightness = c => { const [r, g, b] = rgbOf(c); return .299 * r + .587 * g + .114 * b; };
 const colourful = c => { const v = rgbOf(c); return Math.max(...v) - Math.min(...v) > .2; };
-function hueOf(c){
-  const [r, g, b] = rgbOf(c), hi = Math.max(r, g, b), d = hi - Math.min(r, g, b);
-  return 60 * (hi === r ? ((g - b) / d + 6) % 6 : hi === g ? (b - r) / d + 2 : (r - g) / d + 4);
+function toHsl(c){
+  const [r, g, b] = rgbOf(c), hi = Math.max(r, g, b), lo = Math.min(r, g, b), d = hi - lo, l = (hi + lo) / 2;
+  const hue = !d ? 0 : 60 * (hi === r ? ((g - b) / d + 6) % 6 : hi === g ? (b - r) / d + 2 : (r - g) / d + 4);
+  return [hue, d ? d / (1 - Math.abs(2 * l - 1)) : 0, l];
+}
+function fromHsl(hue, s, l){
+  const f = n => { const k = (n + hue / 30) % 12; return Math.round(255 * (l - s * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1)))).toString(16).padStart(2, "0"); };
+  return "#" + f(0) + f(8) + f(4);
+}
+// The card's main colour becomes the accent. Every other colour stays as far from it in
+// hue and lightness as it was, so colours that differed before still differ.
+function shifted(c, main, accent){
+  if (c.toLowerCase() === main.toLowerCase()) return accent;
+  const [h1, s1, l1] = toHsl(c), [hm, , lm] = toHsl(main), [ha, , la] = toHsl(accent);
+  const low = Math.max(.27, la - .18), high = Math.min(.75, la + .18);
+  return fromHsl((ha + h1 - hm + 360) % 360, Math.max(.55, s1), Math.min(high, Math.max(low, la + (l1 - lm) * .6)));
 }
 // Calls fn for every colour a layer draws with, and keeps what it returns.
 function eachColour(layers, fn){
@@ -239,22 +252,39 @@ function eachColour(layers, fn){
     if (L.children) eachColour(L.children, fn);
   }
 }
-// Colourful things take the theme's accents. White, black and grey things stay readable:
+// Colourful things move to the theme's colours. White, black and grey things stay readable:
 // what stood out against the old background becomes the ink, the rest the background colour.
 function applyTheme(p, t){
   const oldLight = p.bg !== "none" && (lightness(p.bg1) + lightness(p.bg === "gradient" ? p.bg2 : p.bg1)) / 2 > .5;
-  // the accent is the hue the card uses most
-  const seen = [];
-  if (colourful(p.particleColor)) seen.push(hueOf(p.particleColor));
-  eachColour(p.layers, (c, L, key) => {
-    if (colourful(c) && (key === "color" && L.fill !== "none" || key === "strokeColor" && L.stroke)) seen.push(hueOf(c));
-    return c;
-  });
-  const apart = (a, b) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b));
-  let main = seen[0] ?? 40, most = 0;
-  for (const hue of seen) { const n = seen.filter(o => apart(o, hue) < 30).length; if (n > most) { most = n; main = hue; } }
-  eachColour(p.layers, c => colourful(c) ? apart(hueOf(c), main) < 30 ? t.accent : t.accent2 : (lightness(c) > .5) !== oldLight ? t.ink : t.bg1);
+  // the main colour is the one the card uses most
+  const count = new Map();
+  const saw = c => { if (colourful(c)) count.set(c.toLowerCase(), (count.get(c.toLowerCase()) || 0) + 1); };
+  saw(p.particleColor);
+  eachColour(p.layers, (c, L, key) => { if (key === "color" && L.fill !== "none" || key === "strokeColor" && L.stroke) saw(c); return c; });
+  const main = [...count].sort((x, y) => y[1] - x[1])[0]?.[0] ?? "#f2c76e";
+  eachColour(p.layers, c => colourful(c) ? shifted(c, main, t.accent) : (lightness(c) > .5) !== oldLight ? t.ink : t.bg1);
+  // the fixed colours inside elements (balloons, bunting, gift ribbon) follow this
+  p.decor = t.accent;
   Object.assign(p, {bg1:t.bg1, bg2:t.bg2, particleColor:t.accent});
+}
+
+const isQr = L => L.keepColours || L.name === "QR code";
+// Washes every photo and video in the theme's colour. A strength of 0 takes the wash off.
+function washPhotos(layers, colour, strength){
+  for (const L of layers) {
+    if ((L.type === "image" && !L.tinted && !isQr(L)) || L.type === "video" || L.fill === "media") Object.assign(L, {wash:colour, washA:strength});
+    if (L.children) washPhotos(L.children, colour, strength);
+  }
+}
+const washedLayers = layers => layers.flatMap(L => [...(L.washA > 0 ? [L] : []), ...washedLayers(L.children || [])]);
+
+/* ---------- countdown to the event ---------- */
+const COUNT_TOKENS = /\{(days|hours|minutes|seconds)\}/g;
+function countdownText(text, event, now = Date.now()){
+  if (!event || !text.includes("{")) return text;
+  const left = Math.max(0, Math.floor((event - now) / 1000));
+  const part = {days:Math.floor(left / 86400), hours:Math.floor(left / 3600) % 24, minutes:Math.floor(left / 60) % 60, seconds:left % 60};
+  return text.replace(COUNT_TOKENS, (all, k) => k === "days" ? String(part[k]) : String(part[k]).padStart(2, "0"));
 }
 
 /* ---------- checking untrusted files ---------- */
@@ -273,7 +303,7 @@ function sanitize(s, rawAssets){
   const p = newProject({name:str(s.name, 60, base.name), ratio:one(s.ratio, Object.keys(RATIOS), "9:16"),
     res:one(+s.res, RESOLUTIONS, 720), fps:one(+s.fps, RATES, 30), duration, bg:one(s.bg, FILLS, "gradient"),
     bg1:color(s.bg1, base.bg1), bg2:color(s.bg2, base.bg2), particles:one(s.particles, PARTICLES, "none"),
-    particleColor:color(s.particleColor, base.particleColor), music:assets[s.music]?.startsWith("data:audio/") ? s.music : "",
+    particleColor:color(s.particleColor, base.particleColor), decor:color(s.decor, ""), event:num(s.event, 0, 4e12, 0), music:assets[s.music]?.startsWith("data:audio/") ? s.music : "",
     vol:num(s.vol, 0, 1, 1), fadeIn:num(s.fadeIn, 0, 10, 0), fadeOut:num(s.fadeOut, 0, 10, 0), musicStart:num(s.musicStart, 0, 600, 0), musicSpeed:num(s.musicSpeed, .25, 4, 1)});
   // bookmarks: a list, or "1,2.5" when read from XML
   p.marks = [...new Set((Array.isArray(s.marks) ? s.marks : String(s.marks ?? "").split(","))
@@ -296,7 +326,8 @@ function sanitize(s, rawAssets){
       shape:one(l.shape, [...SHAPES, ...OPEN_SHAPES, "path", ...Object.keys(ELEMENTS)], "square"), align:one(l.align, ALIGNS, "center"), w:num(l.w, 4, 2000, 240), h:num(l.h, 4, 2000, 240),
       asset:assets[l.asset]?.startsWith(l.type === "video" ? "data:video/" : "data:image/") ? l.asset : "",
       speed:num(l.speed, .1, 4, 1), trimIn:num(l.trimIn, 0, 3600, 0), vol:num(l.vol, 0, 1, 1), srcLen:num(l.srcLen, 0, 3600, 0),
-      cropX:num(l.cropX, 0, 1, 0), cropY:num(l.cropY, 0, 1, 0), cropW:num(l.cropW, .01, 1, 1), cropH:num(l.cropH, .01, 1, 1), fill:one(l.fill, [...FILLS, "media"], "solid"), alpha:num(l.alpha, 0, 1, 1), tinted:bool(l.tinted),
+      cropX:num(l.cropX, 0, 1, 0), cropY:num(l.cropY, 0, 1, 0), cropW:num(l.cropW, .01, 1, 1), cropH:num(l.cropH, .01, 1, 1),
+      wash:color(l.wash, "#000000"), washA:num(l.washA, 0, 1, 0), keepColours:bool(l.keepColours), fill:one(l.fill, [...FILLS, "media"], "solid"), alpha:num(l.alpha, 0, 1, 1), tinted:bool(l.tinted),
       // ids of the cameras that move this layer; "*" (also what older files meant by "linked") is every camera
       links:bool(l.linked) ? ["*"] : [...new Set((Array.isArray(l.links) ? l.links : String(l.links ?? "").split(",")).filter(v => /^(\*|i[a-z0-9]{1,30})$/.test(v)))].slice(0, 20),
       media:assets[l.media]?.startsWith("data:image/") ? l.media : "", gtype:one(l.gtype, ["linear","radial","sweep"], "linear"),

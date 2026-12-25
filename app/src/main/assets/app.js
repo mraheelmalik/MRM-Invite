@@ -174,6 +174,9 @@ function settingsSheet(){
   const form = h("div", {}, h("h3", {textContent:"Project settings"}));
   const done = () => { commit(); refresh(); };
   form.append(button("Color themes", themeSheet, {className:"big go", id:"themes"}));
+  if (P.event) field(form, "Countdown date", h("input", {type:"datetime-local", value:localStamp(P.event), onchange:e => {
+    const ms = new Date(e.target.value).getTime(); if (ms) { setEvent(ms); done(); }
+  }}));
   choose(form, "Ratio", Object.keys(RATIOS), P.ratio, v => { P.ratio = v; done(); });
   choose(form, "Resolution", RESOLUTIONS.map(r => r + "p"), P.res + "p", v => { P.res = parseInt(v); done(); });
   choose(form, "Frame rate", RATES.map(r => r + " fps"), P.fps + " fps", v => { P.fps = parseInt(v); done(); });
@@ -191,13 +194,30 @@ function settingsSheet(){
   sheet(form);
 }
 
+let washStrength = .5;
 function themeSheet(){
   pause();
+  const on = washedLayers(full().layers);
+  if (on.length) washStrength = on[0].washA;
+  const tint = h("input", {type:"checkbox", id:"tintPhotos", checked:on.length > 0});
+  const amount = h("input", {type:"range", id:"tintAmount", min:.1, max:1, step:.05, value:washStrength});
+  let theme = THEMES.find(t => t.accent === full().decor);
+  // applies the wash as it is set now, keeping the group view in step
+  const tintNow = () => {
+    const whole = full(), colour = theme?.bg2 || whole.bg2;
+    washPhotos(whole.layers, colour, tint.checked ? washStrength : 0);
+    if (path.length) openView();
+  };
+  tint.onchange = () => { tintNow(); commit(); refresh(); };
+  amount.oninput = () => { washStrength = +amount.value; if (tint.checked) { tintNow(); draw(); } };
+  amount.onchange = () => { if (tint.checked) { commit(); refresh(); } };
   const list = h("div", {className:"themes"});
   for (const t of THEMES) {
     const b = button("", () => {
       const whole = full();
       applyTheme(whole, t);
+      theme = t;
+      if (tint.checked) washPhotos(whole.layers, t.bg2, washStrength);
       // inside a group, the view is made again from the whole card
       if (path.length) openView();
       commit(); refresh(); status(t.name + " theme applied. Undo brings the old colors back.");
@@ -208,9 +228,36 @@ function themeSheet(){
     b.append(swatch, h("span", {textContent:t.name}));
     list.append(b);
   }
-  sheet(h("h3", {textContent:"Color themes"}), h("small", {textContent:"One tap recolors the whole card. Photos and videos are not changed."}),
-    list, button("Done", closeSheet, {className:"big"}));
+  const form = h("div", {}, h("h3", {textContent:"Color themes"}), h("small", {textContent:"One tap recolors the whole card."}),
+    h("label", {className:"check"}, tint, h("span", {textContent:"Tint photos and videos too"})));
+  field(form, "Tint strength", amount);
+  form.append(list, button("Done", closeSheet, {className:"big"}));
+  sheet(form);
 }
+
+/* ---------- countdown to the event ---------- */
+// The value a datetime-local box wants, in the phone's own time.
+const localStamp = ms => new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+const COUNTDOWNS = {"Days only":"{days} days to go", "Days, hours, minutes, seconds":"{days}d  {hours}h  {minutes}m  {seconds}s"};
+function setEvent(ms){ full().event = ms; P.event = ms; }
+function countdownSheet(){
+  pause();
+  let style = Object.keys(COUNTDOWNS)[0];
+  const when = h("input", {type:"datetime-local", id:"eventAt", value:localStamp(P.event || Date.now() + 7 * 86400000)});
+  const form = h("div", {}, h("h3", {textContent:"Countdown"}), h("small", {textContent:"Counts down by itself each time the card is opened in the app. A video or picture shows the time left when you export it."}));
+  field(form, "Event date", when);
+  choose(form, "Show", Object.keys(COUNTDOWNS), style, v => style = v);
+  form.append(button("Add to card", () => {
+    const ms = new Date(when.value).getTime();
+    if (!(ms > Date.now())) return status("Choose a date and time in the future.");
+    closeSheet(); setEvent(ms);
+    add("text", {name:"Countdown", text:COUNTDOWNS[style], size:style === "Days only" ? 56 : 44, color:P.particleColor, bold:true, start:0});
+  }, {className:"big go", id:"addCountdown"}), button("Cancel", closeSheet, {className:"big"}));
+  sheet(form);
+}
+const counts = layers => layers.some(L => L.type === "text" && L.text.search(COUNT_TOKENS) >= 0 || L.children && counts(L.children));
+// Keeps a still card's countdown ticking.
+setInterval(() => { if (screen !== "home" && !playing && !recording && P.event && !document.hidden && counts(P.layers)) draw(); }, 1000);
 
 function musicSheet(){
   pause();
@@ -1737,6 +1784,7 @@ function addPanel(parent){
   }
   if (tab === "Media") grid.append(button("Choose photo or PNG", () => $("imageInput").click()), button("Choose video", () => $("videoInput").click()), button("QR code: location or link", qrSheet));
   if (tab === "Audio") grid.append(button("Choose music", () => $("musicInput").click()));
+  if (tab === "Text") grid.append(button("Countdown", countdownSheet, {id:"countdownButton"}));
   if (tab === "Text") for (const [label, extra] of [["Heading",{size:80,bold:true}], ["Body",{size:36}], ["Script",{size:64,font:"cursive"}], ["Urdu",{size:56,font:"nastaliq",text:"اپنا متن لکھیں"}], ["Arabic",{size:56,font:"naskh",text:"اكتب النص هنا"}]])
     grid.append(button(label, () => { add("text", {name:label, ...extra}); open_("Edit"); }));
   if (tab === "Template") for (const [kind, label] of Object.entries(TEMPLATES))
@@ -1886,7 +1934,7 @@ function addQr(value){
   const picture = qrPicture(qrText(value));
   if (!picture) { status("That is too long for a QR code. Use a shorter link."); return false; }
   const id = uid(); assets[id] = picture.toDataURL("image/png");
-  closeSheet(); add("image", {name:"QR code", asset:id, w:220, h:220, start:0, y:prop(480)});
+  closeSheet(); add("image", {name:"QR code", keepColours:true, asset:id, w:220, h:220, start:0, y:prop(480)});
   return true;
 }
 function qrSheet(){

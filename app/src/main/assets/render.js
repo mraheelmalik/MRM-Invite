@@ -114,11 +114,13 @@ const fontOf = L => `${L.italic ? "italic " : ""}${L.bold ? "bold " : ""}${L.siz
 const lineHeight = L => L.size * (L.font === "nastaliq" ? 2.1 : L.font === "naskh" ? 1.7 : 1.35);
 // A line reads right to left if its first letter belongs to a right-to-left script.
 const isRtl = s => /^[^\p{L}]*[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}]/u.test(s);
+// when the card being drawn counts down to
+let eventAt = 0;
 const measure = document.createElement("canvas").getContext("2d");
 function box(L){
   if (L.type !== "text") return [L.w, L.h];
   measure.font = fontOf(L);
-  const lines = L.text.split("\n");
+  const lines = countdownText(L.text, eventAt).split("\n");
   return [Math.max(20, ...lines.map(s => measure.measureText(s).width)), lines.length * lineHeight(L)];
 }
 
@@ -274,9 +276,21 @@ function paint(g, fill, c1, c2, angle, w, h){
 const rgba = (hex, a) => a >= 1 ? hex : `rgba(${[1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)).join(",")},${a})`;
 const colorAt = (L, T) => L.colorKeys.k.length ? value(L.colorKeys, T - L.start) : L.color;
 // The fill of a layer whose box is w × h: a colour, a gradient or a picture.
+// A photo or video frame washed in one colour. Light and dark stay, and so does transparency.
+const washCanvas = document.createElement("canvas");
+function wash(im, L, sx, sy, sw, sh){
+  const k = Math.min(1, 1440 / Math.max(sw, sh)), w = Math.max(1, Math.round(sw * k)), h = Math.max(1, Math.round(sh * k));
+  washCanvas.width = w; washCanvas.height = h;
+  const x = washCanvas.getContext("2d");
+  x.drawImage(im, sx, sy, sw, sh, 0, 0, w, h);
+  x.globalCompositeOperation = "color"; x.globalAlpha = L.washA; x.fillStyle = L.wash; x.fillRect(0, 0, w, h);
+  x.globalCompositeOperation = "destination-in"; x.globalAlpha = 1; x.drawImage(im, sx, sy, sw, sh, 0, 0, w, h);
+  return washCanvas;
+}
 function layerPaint(g, L, T, assets, w, h){
   if (L.fill === "media") {
-    const im = image(assets, L.media);
+    let im = image(assets, L.media);
+    if (im && L.washA > 0) im = wash(im, L, 0, 0, im.width, im.height);
     if (!im) return rgba("#808080", L.alpha);
     const pattern = g.createPattern(im, "no-repeat"), k = Math.max(w / im.width, h / im.height);
     pattern.setTransform(new DOMMatrix([k, 0, 0, k, -im.width * k / 2, -im.height * k / 2]));
@@ -360,7 +374,8 @@ const onPicture = (M, x, y) => [M.a * x + M.c * y + M.e, M.b * x + M.d * y + M.f
 // Text Progress reveals them with a moving window, from the side where reading starts.
 function drawText(g, L, m, T, assets){
   g.font = fontOf(L); g.textAlign = "left"; g.textBaseline = "middle";
-  const lines = L.text.split("\n"), lh = lineHeight(L), [w, h] = box(L), total = Array.from(L.text.replace(/\n/g, "")).length;
+  const text = countdownText(L.text, eventAt);
+  const lines = text.split("\n"), lh = lineHeight(L), [w, h] = box(L), total = Array.from(text.replace(/\n/g, "")).length;
   const first = m.from * total, last = m.to * total;
   g.fillStyle = layerPaint(g, L, T, assets, w, h);
   const paint = (line, x, y) => {
@@ -660,10 +675,10 @@ function paintLayer(g, L, m, T, assets, k, view, blend){
       if (im) {
         if (m.chroma) im = L.type === "image" ? chromaKey(im, L.asset, ...m.chroma) : keyFrame(im, ...m.chroma);
         if (L.tinted && L.type === "image") im = tintImage(im, L, T, assets);
-        if (L.type === "video" && (L.cropW < 1 || L.cropH < 1)) {
-          const iw = im.videoWidth || im.width, ih = im.videoHeight || im.height;
-          g.drawImage(im, L.cropX * iw, L.cropY * ih, L.cropW * iw, L.cropH * ih, -L.w/2, -L.h/2, L.w, L.h);
-        } else g.drawImage(im, -L.w/2, -L.h/2, L.w, L.h);
+        const iw = im.videoWidth || im.width, ih = im.videoHeight || im.height;
+        let from = L.type === "video" ? [L.cropX * iw, L.cropY * ih, L.cropW * iw, L.cropH * ih] : [0, 0, iw, ih];
+        if (L.washA > 0 && !L.tinted) { im = wash(im, L, ...from); from = [0, 0, im.width, im.height]; }
+        g.drawImage(im, ...from, -L.w/2, -L.h/2, L.w, L.h);
         if (L.stroke) {
           const by = L.strokeAlign === "outside" ? L.stroke / 2 : L.strokeAlign === "inside" ? -L.stroke / 2 : 0;
           g.setLineDash(dashOf(L)); g.strokeRect(-L.w/2 - by, -L.h/2 - by, L.w + by * 2, L.h + by * 2);
@@ -686,6 +701,8 @@ function render(canvas, p, assets, T, selected){
   const cw = Math.round(W * k / 2) * 2, ch = Math.round(H * k / 2) * 2;
   if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
   const g = canvas.getContext("2d");
+  eventAt = p.event;
+  decorColour = p.decor ? c => shifted(c, "#f2c76e", p.decor) : c => c;
   g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, cw, ch);
   g.setTransform(k, 0, 0, k, cw / 2, ch / 2);
   // the camera moves the whole scene, background and particles included
@@ -738,6 +755,7 @@ function render(canvas, p, assets, T, selected){
     g.closePath(); g.stroke(); g.restore();
   }
   g.restore();
+  decorColour = c => c;
 }
 // With several cameras at the same moment, the one on top of the timeline is used.
 const cameraOf = (p, T) => p.layers.findLast(l => l.type === "camera" && shown(l, T));

@@ -1,4 +1,6 @@
 "use strict";
+// set while a themed card is drawn; thumbnails keep the original colours
+let decorColour = c => c;
 // Original vector artwork. Each draws inside a w × h box centred on 0,0 using the layer's fill.
 const ELEMENTS = {};
 (function(){
@@ -127,7 +129,7 @@ def(L, "arrow heart", (g, w, h) => { heart(g, 0, 0, w*.66, h*.66); line(g, w*.02
 
 /* Moments */
 const M = "Moments", multi = ["#ff5c8a","#3ee0c5","#ffd23f","#7ab6ff"];
-const tint = (g, i) => { g.fillStyle = multi[i % 4]; g.strokeStyle = multi[i % 4]; };
+const tint = (g, i) => { g.fillStyle = g.strokeStyle = decorColour(multi[i % 4]); };
 def(M, "balloons", (g, w, h) => { [[-.24,-.18],[.22,-.24],[0,-.04]].forEach(([x, y], i) => { line(g, 3, [x*w, y*h + h*.18], [0, h*.48]); tint(g, i); g.beginPath(); g.ellipse(x*w, y*h, w*.17, h*.2, 0, 0, TAU); g.fill(); fillPoly(g, [[x*w, y*h+h*.19], [x*w-12, y*h+h*.23], [x*w+12, y*h+h*.23]]); }); });
 def(M, "confetti burst", (g, w, h) => { for (let i = 0; i < 60; i++) { g.save(); tint(g, i); g.translate((rnd(i)-.5)*w, (rnd(i+70)-.5)*h); g.rotate(rnd(i+5)*TAU); g.fillRect(-9, -4, 18, 8); g.restore(); } });
 def(M, "bunting", (g, w, h) => { g.lineWidth = 4; g.beginPath(); g.moveTo(-w/2, -h*.3); g.quadraticCurveTo(0, h*.3, w/2, -h*.3); g.stroke();
@@ -136,13 +138,13 @@ def(M, "firework", (g, w) => { for (let i = 0; i < 18; i++) { const a = i*TAU/18
 def(M, "crescent", (g, w) => { g.beginPath(); g.arc(0, 0, w*.45, .55, TAU - 1.05); g.bezierCurveTo(-w*.3, -w*.34, -w*.3, w*.36, Math.cos(.55)*w*.45, Math.sin(.55)*w*.45); g.fill(); star(g, w*.2, -w*.06, w*.13); });
 def(M, "hanging stars", (g, w, h) => { [.45,.7,.35,.85,.55,.75,.4].forEach((len, i) => { const x = -w*.42 + i*w*.14, y = -h/2 + h*len; line(g, 2, [x, -h/2], [x, y]); star(g, x, y, w*(i%2 ? .05 : .035)); }); }, {w:560});
 def(M, "lantern", (g, w, h) => { line(g, 4, [0, -h/2], [0, -h*.34]); fillPoly(g, [[-w*.14,-h*.26],[0,-h*.36],[w*.14,-h*.26]]); fillPoly(g, [[-w*.14,-h*.24],[w*.14,-h*.24],[w*.26,h*.02],[w*.14,h*.3],[-w*.14,h*.3],[-w*.26,h*.02]]);
-  g.fillRect(-w*.18, h*.31, w*.36, h*.05); dot(g, 0, h*.42, w*.035); g.save(); g.fillStyle = "#fff3bf"; g.beginPath(); g.ellipse(0, h*.02, w*.1, h*.18, 0, 0, TAU); g.fill(); g.restore(); }, {w:240, h:480});
+  g.fillRect(-w*.18, h*.31, w*.36, h*.05); dot(g, 0, h*.42, w*.035); g.save(); g.fillStyle = decorColour("#fff3bf"); g.beginPath(); g.ellipse(0, h*.02, w*.1, h*.18, 0, 0, TAU); g.fill(); g.restore(); }, {w:240, h:480});
 def(M, "mosque", (g, w, h) => { const dome = (x, y, a, b) => { g.beginPath(); g.moveTo(x-a, y); g.bezierCurveTo(x-a*1.15, y-b*.7, x-a*.2, y-b*.6, x, y-b); g.bezierCurveTo(x+a*.2, y-b*.6, x+a*1.15, y-b*.7, x+a, y); g.closePath(); g.fill(); };
   g.fillRect(-w*.34, h*.05, w*.68, h*.45); dome(0, h*.05, w*.2, h*.42); dome(-w*.25, h*.05, w*.08, h*.2); dome(w*.25, h*.05, w*.08, h*.2);
   for (const s of [-1, 1]) { g.fillRect(s*w*.43 - w*.035, -h*.2, w*.07, h*.7); dome(s*w*.43, -h*.2, w*.05, h*.18); } }, {w:620, h:360});
 def(M, "cake", (g, w, h) => { g.fillRect(-w*.42, h*.14, w*.84, h*.28); g.fillRect(-w*.29, -h*.12, w*.58, h*.24); g.fillRect(-w*.46, h*.44, w*.92, h*.05);
-  for (const x of [-.16, 0, .16]) { g.fillRect(x*w - 5, -h*.28, 10, h*.15); g.save(); g.fillStyle = "#ffb000"; leaf(g, x*w, -h*.29, -Math.PI/2, h*.11, h*.035); g.restore(); } }, {color:"#ff8fb1"});
-def(M, "gift", (g, w, h) => { g.fillRect(-w*.36, -h*.08, w*.72, h*.5); g.fillRect(-w*.42, -h*.22, w*.84, h*.14); g.save(); g.fillStyle = g.strokeStyle = "#ffd23f"; g.fillRect(-w*.05, -h*.22, w*.1, h*.64);
+  for (const x of [-.16, 0, .16]) { g.fillRect(x*w - 5, -h*.28, 10, h*.15); g.save(); g.fillStyle = decorColour("#ffb000"); leaf(g, x*w, -h*.29, -Math.PI/2, h*.11, h*.035); g.restore(); } }, {color:"#ff8fb1"});
+def(M, "gift", (g, w, h) => { g.fillRect(-w*.36, -h*.08, w*.72, h*.5); g.fillRect(-w*.42, -h*.22, w*.84, h*.14); g.save(); g.fillStyle = g.strokeStyle = decorColour("#ffd23f"); g.fillRect(-w*.05, -h*.22, w*.1, h*.64);
   for (const s of [-1, 1]) { g.lineWidth = w*.04; g.beginPath(); g.ellipse(s*w*.12, -h*.31, w*.12, h*.07, s*.5, 0, TAU); g.stroke(); } g.restore(); }, {color:"#c2367a"});
 def(M, "wedding rings", (g, w, h) => { g.lineWidth = w*.05; for (const x of [-.16, .16]) { g.beginPath(); g.arc(x*w, h*.08, w*.27, 0, TAU); g.stroke(); } fillPoly(g, [[-w*.16,-h*.34],[-w*.08,-h*.26],[-w*.16,-h*.18],[-w*.24,-h*.26]]); });
 def(M, "sparkles", (g, w, h) => { star(g, -w*.12, h*.08, w*.3, 4, .22); star(g, w*.26, -h*.24, w*.18, 4, .22); star(g, w*.3, h*.3, w*.11, 4, .22); });
