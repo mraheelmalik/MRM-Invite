@@ -696,6 +696,68 @@ function paintLayer(g, L, m, T, assets, k, view, blend){
   }
 }
 
+/* The cover a card opens with. It stays shut for half a second, then opens. */
+const COVER_HOLD = .5, COVER_END = 1.7;
+// only playing shows it, so that it is never in the way while editing
+let coverShown = false;
+function drawCover(g, p, W, H, T, hint){
+  const u = clamp((T - COVER_HOLD) / (COVER_END - COVER_HOLD), 0, 1);
+  if (u >= 1) return;
+  const ease = v => v * v * (3 - 2 * v), q = ease(u), x = W / 2, y = H / 2;
+  const fill = () => { const gr = g.createLinearGradient(0, -y, 0, y); gr.addColorStop(0, p.bg2); gr.addColorStop(1, p.bg1); return gr; };
+  const panel = (pts, shade = 0) => {
+    g.beginPath(); pts.forEach(([a, b], i) => i ? g.lineTo(a, b) : g.moveTo(a, b)); g.closePath();
+    g.fillStyle = fill(); g.fill();
+    if (shade) { g.fillStyle = `rgba(0,0,0,${shade})`; g.fill(); }
+    g.strokeStyle = p.particleColor; g.lineWidth = 3; g.stroke();
+  };
+  const words = (at, alpha) => {
+    if (alpha <= 0) return;
+    g.save(); g.globalAlpha = alpha; g.fillStyle = p.particleColor; g.textAlign = "center"; g.textBaseline = "middle";
+    const text = p.openingText, face = isRtl(text) ? FONT_STACKS.nastaliq : "serif";
+    g.direction = isRtl(text) ? "rtl" : "ltr"; g.font = `italic 52px ${face}`;
+    g.fillText(text, 0, at, W * .85);
+    if (hint) { g.direction = "ltr"; g.font = "28px sans-serif"; g.fillText("Tap to open", 0, at + 90); }
+    g.restore();
+  };
+  g.save(); g.lineJoin = "round";
+  if (p.opening === "envelope") {
+    // the flap lifts first, then the envelope drops away
+    const flap = ease(clamp(u / .5, 0, 1)), drop = ease(clamp((u - .4) / .6, 0, 1));
+    g.translate(0, drop * (H + 80));
+    panel([[-x, -y], [x, -y], [x, y], [-x, y]]);
+    panel([[-x, -y], [0, 0], [-x, y]], .08); panel([[x, -y], [0, 0], [x, y]], .08);
+    panel([[-x, y], [0, -40], [x, y]], .14);
+    g.save(); g.translate(0, -y); g.scale(1, 1 - flap * 1.7);
+    panel([[-x, 0], [x, 0], [0, y + 30]], .2);
+    g.restore();
+    if (!flap) { g.beginPath(); g.arc(0, 30, 46, 0, Math.PI * 2); g.fillStyle = p.particleColor; g.fill(); g.strokeStyle = p.bg1; g.lineWidth = 4; g.beginPath(); g.arc(0, 30, 34, 0, Math.PI * 2); g.stroke(); }
+    words(y * .55, 1 - u * 3);
+  } else for (const side of [-1, 1]) {
+    g.save();
+    if (p.opening === "curtain") {
+      // each half gathers towards its own side
+      g.translate(side * x, 0); g.scale(1 - q, 1); g.translate(-side * x, 0);
+      const a = side < 0 ? -x : 0, wide = x / 5;
+      panel([[a, -y], [a + x, -y], [a + x, y], [a, y]]);
+      for (let i = 0; i < 5; i++) {
+        const fold = g.createLinearGradient(a + i * wide, 0, a + (i + 1) * wide, 0);
+        fold.addColorStop(0, "rgba(0,0,0,.35)"); fold.addColorStop(.5, "rgba(255,255,255,.1)"); fold.addColorStop(1, "rgba(0,0,0,.35)");
+        g.fillStyle = fold; g.fillRect(a + i * wide, -y, wide, H);
+      }
+    } else {
+      g.translate(side * q * (x + 10), 0);
+      const a = side < 0 ? -x : 0;
+      panel([[a, -y], [a + x, -y], [a + x, y], [a, y]]);
+      panel([[a + 30, -y + 40], [a + x - 30, -y + 40], [a + x - 30, y - 40], [a + 30, y - 40]], .1);
+      g.beginPath(); g.arc(side * 26, 80, 11, 0, Math.PI * 2); g.fillStyle = p.particleColor; g.fill();
+    }
+    g.restore();
+  }
+  if (p.opening !== "envelope") words(-40, 1 - u * 3);
+  g.restore();
+}
+
 function render(canvas, p, assets, T, selected){
   const [W, H] = stageSize(p), k = p.res / 720;
   const cw = Math.round(W * k / 2) * 2, ch = Math.round(H * k / 2) * 2;
@@ -756,6 +818,11 @@ function render(canvas, p, assets, T, selected){
   }
   g.restore();
   decorColour = c => c;
+  if (coverShown && p.opening !== "none") {
+    g.save(); g.setTransform(k, 0, 0, k, cw / 2, ch / 2);
+    drawCover(g, p, W, H, T, coverShown === "hint");
+    g.restore();
+  }
 }
 // With several cameras at the same moment, the one on top of the timeline is used.
 const cameraOf = (p, T) => p.layers.findLast(l => l.type === "camera" && shown(l, T));

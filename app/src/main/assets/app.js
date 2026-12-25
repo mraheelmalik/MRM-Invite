@@ -174,6 +174,10 @@ function settingsSheet(){
   const form = h("div", {}, h("h3", {textContent:"Project settings"}));
   const done = () => { commit(); refresh(); };
   form.append(button("Color themes", themeSheet, {className:"big go", id:"themes"}));
+  const Cap = v => v[0].toUpperCase() + v.slice(1);
+  choose(form, "Opening", OPENINGS.map(Cap), Cap(P.opening), v => { P.opening = v.toLowerCase(); done(); });
+  field(form, "Opening text", h("input", {type:"text", id:"openingText", dir:"auto", maxLength:40, value:P.openingText, onchange:e => { P.openingText = e.target.value; done(); }}));
+  form.append(button("Preview opening", () => { if (P.opening === "none") return status("Choose an opening first."); closeSheet(); pause(); setTime(0); play(); }, {className:"big", id:"previewOpening"}));
   if (P.event) field(form, "Countdown date", h("input", {type:"datetime-local", value:localStamp(P.event), onchange:e => {
     const ms = new Date(e.target.value).getTime(); if (ms) { setEvent(ms); done(); }
   }}));
@@ -278,7 +282,11 @@ function draw(){
   if (screen === "home") return;
   const view = screen === "viewer";
   flatten.id = !view && !playing && !recording && (dock === "Edit Points" || gradientShown()) ? sel : "";
+  coverShown = view && !playing && !recording && T === 0 ? "hint" : view || playing || recording;
+  // inside a group there is no cover
+  if (path.length) coverShown = false;
   render(view ? $("viewCard") : card, P, assets, T, view || playing || recording ? null : multi ? picked() : layer());
+  coverShown = false;
   if (!view) { if (!playing && !recording) drawHandles(); positions(); }
 }
 redraw = draw;
@@ -2469,7 +2477,9 @@ async function openText(text){
       const r = fromMrm(text); // view only: never saved as a draft
       if (screen === "editor") await saveDraft();
       draftId = ""; sel = ""; P = r.project; assets = r.assets; T = 0; audio.dataset.id = "?";
-      show("viewer"); $("viewTitle").value = P.name; draw(); play();
+      show("viewer"); $("viewTitle").value = P.name; draw();
+      // a card with a cover waits to be tapped open
+      if (P.opening === "none") play();
     } else {
       const r = fromTmrm(text);
       if (screen === "editor") await saveDraft();
@@ -2510,6 +2520,8 @@ $("title").onchange = e => {
 };
 $("settings").onclick = settingsSheet; $("export").onclick = exportSheet;
 $("play").onclick = play; $("viewPlay").onclick = play;
+// a tap on a shut card opens it
+$("viewCard").onclick = () => { if (!playing && P.opening !== "none") play(); };
 $("viewReplay").onclick = () => { pause(); T = 0; audio.currentTime = 0; play(); };
 // The end buttons stop at bookmarks on the way.
 $("toStart").onclick = () => { pause(); setTime([...marksShown()].reverse().find(t => t < T - .05) ?? 0); renderDock(); };

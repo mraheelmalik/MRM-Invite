@@ -179,7 +179,7 @@ const musicGain = (p, t) => clamp(p.vol * (p.fadeIn ? clamp(t / p.fadeIn, 0, 1) 
 
 function newProject(o = {}){
   return {name:"New Project", ratio:"9:16", res:720, fps:30, duration:8, bg:"gradient", bg1:"#2a0f1d", bg2:"#6e2440",
-    particles:"none", particleColor:"#f2c76e", music:"", musicSpeed:1, vol:1, fadeIn:0, fadeOut:0, musicStart:0, marks:[], decor:"", event:0, layers:[], ...o};
+    particles:"none", particleColor:"#f2c76e", music:"", musicSpeed:1, vol:1, fadeIn:0, fadeOut:0, musicStart:0, marks:[], decor:"", event:0, opening:"none", openingText:"You're invited", layers:[], ...o};
 }
 const TEMPLATES = {wedding:"Wedding", birthday:"Birthday", mehndi:"Mehndi", nikah:"Nikah (Urdu)", walima:"Walima (Urdu)", eid:"Eid Mubarak", aqiqah:"Aqiqah"};
 function template(kind){
@@ -278,6 +278,7 @@ function washPhotos(layers, colour, strength){
 }
 const washedLayers = layers => layers.flatMap(L => [...(L.washA > 0 ? [L] : []), ...washedLayers(L.children || [])]);
 
+const OPENINGS = ["none","envelope","curtain","doors"];
 /* ---------- countdown to the event ---------- */
 const COUNT_TOKENS = /\{(days|hours|minutes|seconds)\}/g;
 function countdownText(text, event, now = Date.now()){
@@ -303,7 +304,8 @@ function sanitize(s, rawAssets){
   const p = newProject({name:str(s.name, 60, base.name), ratio:one(s.ratio, Object.keys(RATIOS), "9:16"),
     res:one(+s.res, RESOLUTIONS, 720), fps:one(+s.fps, RATES, 30), duration, bg:one(s.bg, FILLS, "gradient"),
     bg1:color(s.bg1, base.bg1), bg2:color(s.bg2, base.bg2), particles:one(s.particles, PARTICLES, "none"),
-    particleColor:color(s.particleColor, base.particleColor), decor:color(s.decor, ""), event:num(s.event, 0, 4e12, 0), music:assets[s.music]?.startsWith("data:audio/") ? s.music : "",
+    particleColor:color(s.particleColor, base.particleColor), decor:color(s.decor, ""), event:num(s.event, 0, 4e12, 0), opening:one(s.opening, OPENINGS, "none"), openingText:str(s.openingText, 40, base.openingText),
+    music:assets[s.music]?.startsWith("data:audio/") ? s.music : "",
     vol:num(s.vol, 0, 1, 1), fadeIn:num(s.fadeIn, 0, 10, 0), fadeOut:num(s.fadeOut, 0, 10, 0), musicStart:num(s.musicStart, 0, 600, 0), musicSpeed:num(s.musicSpeed, .25, 4, 1)});
   // bookmarks: a list, or "1,2.5" when read from XML
   p.marks = [...new Set((Array.isArray(s.marks) ? s.marks : String(s.marks ?? "").split(","))
