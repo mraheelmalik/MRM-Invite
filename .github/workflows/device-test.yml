@@ -24,4 +24,4 @@ jobs:
         with:
           api-level: 34
           arch: x86_64
-          script: gradle connectedDebugAndroidTest || (adb logcat -d -s ShrinkerTest TransformerInternal ExoPlayerImplInternal AndroidRuntime | tail -80; exit 1); adb logcat -d -s ShrinkerTest
+          script: gradle connectedDebugAndroidTest || (adb logcat -d -s ShrinkerTest TransformerInternal ExoPlayerImplInternal AndroidRuntime | tail -80; exit 1); adb logcat -d -s ShrinkerTest; adb logcat -d -s ActivityTaskManager ActivityManager | grep -E "START u0|Displayed|Background activity|Force stop|crash" | tail -30
