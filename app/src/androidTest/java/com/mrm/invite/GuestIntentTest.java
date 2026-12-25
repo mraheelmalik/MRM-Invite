@@ -47,8 +47,12 @@ public class GuestIntentTest {
     @Test
     public void calendarOpensOnTheDevice() throws Exception {
         Context app = InstrumentationRegistry.getInstrumentation().getTargetContext();
-        app.startActivity(MainActivity.guestIntent("calendar", "Pearl Marquee", "Barat", 1_900_000_000_000L)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        // from the app's own screen, as when the button is tapped
+        android.app.Activity screen = InstrumentationRegistry.getInstrumentation().startActivitySync(
+                new Intent(app, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        Thread.sleep(3000);
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> screen.startActivity(
+                MainActivity.guestIntent("calendar", "Pearl Marquee", "Barat", 1_900_000_000_000L)));
         Thread.sleep(6000);
         String front = "";
         try (java.io.BufferedReader lines = new java.io.BufferedReader(new java.io.InputStreamReader(
