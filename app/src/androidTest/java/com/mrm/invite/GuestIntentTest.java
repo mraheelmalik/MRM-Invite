@@ -43,6 +43,23 @@ public class GuestIntentTest {
         report("reply", reply);
     }
 
+    /** Really starts the calendar and notes which app came to the front. */
+    @Test
+    public void calendarOpensOnTheDevice() throws Exception {
+        Context app = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        app.startActivity(MainActivity.guestIntent("calendar", "Pearl Marquee", "Barat", 1_900_000_000_000L)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        Thread.sleep(6000);
+        String front = "";
+        try (java.io.BufferedReader lines = new java.io.BufferedReader(new java.io.InputStreamReader(
+                new android.os.ParcelFileDescriptor.AutoCloseInputStream(InstrumentationRegistry.getInstrumentation()
+                        .getUiAutomation().executeShellCommand("dumpsys activity activities"))))) {
+            for (String line; (line = lines.readLine()) != null; )
+                if (line.contains("topResumedActivity")) front = line.trim();
+        }
+        Log.i("ShrinkerTest", "in front after the calendar button: " + front);
+    }
+
     @Test
     public void refusesBadValues() {
         assertNull(MainActivity.guestIntent("rsvp", "123;rm", "x", 0));
