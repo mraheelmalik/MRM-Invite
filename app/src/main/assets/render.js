@@ -696,10 +696,11 @@ function paintLayer(g, L, m, T, assets, k, view, blend){
   }
 }
 
-/* The cover a card opens with. It stays shut for half a second, then opens. */
+/* The cover a card opens with. It stays shut for half a second, then opens.
+   The card's own time starts only when the cover is gone, so nothing plays unseen. */
 const COVER_HOLD = .5, COVER_END = 1.7;
 // only playing shows it, so that it is never in the way while editing
-let coverShown = false;
+let coverShown = false, coverTime = 0;
 function drawCover(g, p, W, H, T, hint){
   const u = clamp((T - COVER_HOLD) / (COVER_END - COVER_HOLD), 0, 1);
   if (u >= 1) return;
@@ -820,7 +821,7 @@ function render(canvas, p, assets, T, selected){
   decorColour = c => c;
   if (coverShown && p.opening !== "none") {
     g.save(); g.setTransform(k, 0, 0, k, cw / 2, ch / 2);
-    drawCover(g, p, W, H, T, coverShown === "hint");
+    drawCover(g, p, W, H, coverTime, coverShown === "hint");
     g.restore();
   }
 }

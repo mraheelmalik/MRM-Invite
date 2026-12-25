@@ -282,7 +282,9 @@ function draw(){
   if (screen === "home") return;
   const view = screen === "viewer";
   flatten.id = !view && !playing && !recording && (dock === "Edit Points" || gradientShown()) ? sel : "";
-  coverShown = view && !playing && !recording && T === 0 ? "hint" : view || playing || recording;
+  const shut = view && !playing && !recording && T === 0;
+  coverShown = shut ? "hint" : (playing || recording) && intro < COVER_END;
+  coverTime = shut ? 0 : intro;
   // inside a group there is no cover
   if (path.length) coverShown = false;
   render(view ? $("viewCard") : card, P, assets, T, view || playing || recording ? null : multi ? picked() : layer());
@@ -290,6 +292,14 @@ function draw(){
   if (!view) { if (!playing && !recording) drawHandles(); positions(); }
 }
 redraw = draw;
+// how far the cover has got while a card is opening; COVER_END when it is out of the way
+let intro = COVER_END;
+const covered = () => P.opening !== "none" && !path.length;
+function startMusic(){
+  if (!P.music) return;
+  const at = P.musicStart + T * P.musicSpeed;
+  audio.preservesPitch = false; audio.playbackRate = P.musicSpeed; audio.currentTime = audio.duration ? at % audio.duration : at; audio.volume = musicGain(P, T); audio.play().catch(() => {});
+}
 function setTime(t){ T = clamp(t, 0, P.duration); draw(); }
 function loadMusic(){
   const src = assets[P.music] || "";
@@ -297,20 +307,28 @@ function loadMusic(){
 }
 function pause(){
   if (!playing) return;
-  playing = false; videoClock.playing = false; pauseVideos(true); audio.pause(); playIcon(); draw();
+  playing = false; intro = COVER_END; videoClock.playing = false; pauseVideos(true); audio.pause(); playIcon(); draw();
   if (screen === "editor") renderDock();
 }
 function play(){
   if (playing) return pause();
   if (T >= P.duration - .05) T = 0;
   loadMusic();
-  playing = true; last = performance.now(); videoClock.playing = true; videoClock.silent = false; playIcon();
-  if (P.music) { const at = P.musicStart + T * P.musicSpeed; audio.preservesPitch = false; audio.playbackRate = P.musicSpeed; audio.currentTime = audio.duration ? at % audio.duration : at; audio.volume = musicGain(P, T); audio.play().catch(() => {}); }
+  intro = covered() && T === 0 ? 0 : COVER_END;
+  playing = true; last = performance.now(); videoClock.playing = intro >= COVER_END; videoClock.silent = false; playIcon();
+  if (intro >= COVER_END) startMusic();
   requestAnimationFrame(tick);
 }
 let drawn = 0;
 function tick(now){
   if (!playing) return;
+  if (intro < COVER_END) {
+    intro = Math.min(COVER_END, intro + Math.max(0, now - last) / 1000); last = now;
+    // the card, its videos and its music begin as the cover leaves
+    if (intro >= COVER_END) { videoClock.playing = true; if (!recording) startMusic(); }
+    videoClock.stamp++; draw(); pauseVideos();
+    return requestAnimationFrame(tick);
+  }
   T = Math.min(P.duration, T + Math.max(0, now - last) / 1000); last = now;
   if (P.music) audio.volume = musicGain(P, T);
   if (now - drawn >= 1000 / P.fps - 4 || T >= P.duration) { drawn = now; videoClock.stamp++; draw(); pauseVideos(); }
@@ -2417,7 +2435,8 @@ async function exportVideo(){
   status("Recording video. Keep the app open…");
   let ctx;
   try {
-    T = 0; draw();
+    const lead = covered() ? COVER_END : 0;
+    T = 0; intro = COVER_END - lead; draw();
     const stream = card.captureStream(P.fps), sounds = [];
     const clips = videoClips(P.layers, 0, 0, P.duration);
     if (P.music || clips.length) {
@@ -2454,16 +2473,16 @@ async function exportVideo(){
     rec.ondataavailable = e => e.data.size && chunks.push(e.data);
     const stopped = new Promise(ok => rec.onstop = ok);
     rec.start(500);
-    for (const start of sounds) start(ctx.currentTime);
+    for (const start of sounds) start(ctx.currentTime + lead);
     awake(true);
-    playing = true; videoClock.playing = true; videoClock.silent = true; last = performance.now(); requestAnimationFrame(tick);
-    await new Promise(ok => setTimeout(ok, P.duration * 1000 + 150));
+    playing = true; videoClock.playing = !lead; videoClock.silent = true; last = performance.now(); requestAnimationFrame(tick);
+    await new Promise(ok => setTimeout(ok, (P.duration + lead) * 1000 + 150));
     rec.stop(); await stopped;
     const blob = new Blob(chunks, {type:type.split(";")[0]});
     await deliver(blob, fileName(blob.type.includes("mp4") ? ".mp4" : ".webm"), "video");
     status("Video ready.");
   } catch (e) { status("Video export failed: " + e.message); }
-  awake(false); playing = false; videoClock.playing = false; pauseVideos(true); recording = false; document.body.style.pointerEvents = "";
+  awake(false); playing = false; intro = COVER_END; videoClock.playing = false; pauseVideos(true); recording = false; document.body.style.pointerEvents = "";
   if (ctx) ctx.close();
   refresh();
 }
