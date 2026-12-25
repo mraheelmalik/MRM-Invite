@@ -515,7 +515,8 @@ function layerTools(parent, L){
     tool("move", "Move & Transform", () => open_("Move & Transform")),
     tool("fx", "Effects", () => open_("Effects")),
     tool("link2", linking(P, L) ? `Linked layers: ${allLayers(P.layers).filter(l => l.type !== "camera" && follows(l, L)).length}` : "Moves: everything", linkSheet));
-  row("main",
+  row(L.type === "image" ? "main four" : "main",
+    ...(L.type === "image" ? [tool("media", "Replace", () => replaceSheet(L))] : []),
     L.type === "group" ? tool("group", "Edit Group", () => enterGroup(L)) : L.type === "video" ? tool("media", "Video", () => open_("Video")) : tool("fill", "Color & Fill", () => open_("Color & Fill")),
     tool("border", "Border & Shadow", () => open_("Border & Shadow")),
     tool("blend", "Blending & Opacity", () => open_("Blending & Opacity")));
@@ -1872,12 +1873,35 @@ function qrSheet(){
     button("Add to card", () => { const v = box_.value.trim(); if (v) addQr(v); else status("Type an address or a link first."); }, {className:"big go"}),
     button("Cancel", closeSheet, {className:"big"}));
 }
-async function importImage(f){
+/* A new photo in the place of an old one: position, animation, effects and timing all stay. */
+let replacing = null;
+function replaceSheet(L){
+  const pickIt = fill => { closeSheet(); replacing = {id:L.id, fill}; $("replaceInput").click(); };
+  sheet(h("h3", {textContent:"Replace photo"}), h("small", {textContent:"Its place, size, animation and timing stay as they are."}),
+    button("Fill the same frame (edges may be cut)", () => pickIt(true), {className:"big go"}),
+    button("Show the whole picture", () => pickIt(false), {className:"big"}),
+    button("Cancel", closeSheet, {className:"big"}));
+}
+async function replacePhoto(f){
+  const want = replacing, L = want && P.layers.find(l => l.id === want.id);
+  replacing = null;
+  if (!L || !f) return;
+  let made;
+  try { made = await importImage(f, want.fill ? L.w / L.h : 0); } catch (e) { return status("Could not read this picture."); }
+  act(() => {
+    L.asset = made.id;
+    // the whole picture keeps the longer side of the old one
+    if (!want.fill) { const k = Math.max(L.w, L.h) / Math.max(made.w, made.h); L.w = +(made.w * k).toFixed(1); L.h = +(made.h * k).toFixed(1); }
+  })();
+}
+// With a frame (width / height) the middle of the picture is cut to that shape.
+async function importImage(f, frame){
   const url = await readFile(f, "readAsDataURL"), im = new Image();
   await new Promise((ok, no) => { im.onload = ok; im.onerror = no; im.src = url; });
-  const k = Math.min(1, 1440 / Math.max(im.width, im.height));
-  const c = h("canvas", {width:Math.round(im.width * k), height:Math.round(im.height * k)});
-  c.getContext("2d").drawImage(im, 0, 0, c.width, c.height);
+  const w = frame ? Math.min(im.width, im.height * frame) : im.width, hh = frame ? Math.min(im.height, im.width / frame) : im.height;
+  const k = Math.min(1, 1440 / Math.max(w, hh));
+  const c = h("canvas", {width:Math.max(1, Math.round(w * k)), height:Math.max(1, Math.round(hh * k))});
+  c.getContext("2d").drawImage(im, (im.width - w) / 2, (im.height - hh) / 2, w, hh, 0, 0, c.width, c.height);
   const id = uid(); assets[id] = c.toDataURL(f.type === "image/png" ? "image/png" : "image/jpeg", .88);
   return {id, w:c.width, h:c.height};
 }
@@ -2005,6 +2029,7 @@ function bigVideo(source){
   form.append(go, button("Cancel", () => { cancelled = true; closeSheet(); }, {className:"big"}));
   sheet(form);
 }
+$("replaceInput").onchange = e => { const f = e.target.files[0]; e.target.value = ""; replacePhoto(f); };
 $("videoInput").onchange = async e => {
   const f = e.target.files[0]; e.target.value = "";
   if (!f || screen !== "editor") return;
