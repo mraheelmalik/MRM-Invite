@@ -63,7 +63,9 @@ public class MainActivity extends Activity {
                 if (mediaCallback != null) mediaCallback.onReceiveValue(null);
                 mediaCallback = callback;
                 try {
-                    startActivityForResult(params.createIntent(), PICK_MEDIA);
+                    Intent pick = params.createIntent();
+                    if (params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                    startActivityForResult(pick, PICK_MEDIA);
                 } catch (Exception e) {
                     mediaCallback = null;
                     return false;
@@ -135,10 +137,21 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    // One file, or all of them when several were marked in the picker.
+    static Uri[] pickedFiles(int result, Intent data) {
+        if (result == RESULT_OK && data != null && data.getClipData() != null) {
+            ClipData clip = data.getClipData();
+            Uri[] all = new Uri[clip.getItemCount()];
+            for (int i = 0; i < all.length; i++) all[i] = clip.getItemAt(i).getUri();
+            return all;
+        }
+        return WebChromeClient.FileChooserParams.parseResult(result, data);
+    }
+
     protected void onActivityResult(int request, int result, Intent data) {
         if (request == PICK_MEDIA && mediaCallback != null) {
             lastPick = result == RESULT_OK && data != null ? data.getData() : null;
-            mediaCallback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, data));
+            mediaCallback.onReceiveValue(pickedFiles(result, data));
             mediaCallback = null;
             return;
         }

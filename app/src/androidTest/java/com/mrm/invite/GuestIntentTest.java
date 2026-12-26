@@ -65,6 +65,17 @@ public class GuestIntentTest {
     }
 
     @Test
+    public void severalPickedPhotosAllArrive() {
+        android.content.ClipData clip = android.content.ClipData.newRawUri("", android.net.Uri.parse("content://a/1"));
+        clip.addItem(new android.content.ClipData.Item(android.net.Uri.parse("content://a/2")));
+        Intent data = new Intent();
+        data.setClipData(clip);
+        assertEquals(2, MainActivity.pickedFiles(android.app.Activity.RESULT_OK, data).length);
+        Intent one = new Intent().setData(android.net.Uri.parse("content://a/3"));
+        assertEquals(1, MainActivity.pickedFiles(android.app.Activity.RESULT_OK, one).length);
+    }
+
+    @Test
     public void refusesBadValues() {
         assertNull(MainActivity.guestIntent("rsvp", "123;rm", "x", 0));
         assertNull(MainActivity.guestIntent("other", "intent://x", "x", 0));

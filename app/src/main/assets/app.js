@@ -1866,7 +1866,7 @@ function addPanel(parent){
     const [font, list] = PHRASES[phraseGroup];
     for (const text of list) grid.append(button(text, () => add("text", {name:phraseGroup, text, font, size:64, color:"#f2c76e"}), {className:"phrase " + font, dir:"rtl"}));
   }
-  if (tab === "Media") grid.append(button("Choose photo or PNG", () => $("imageInput").click()), button("Choose video", () => $("videoInput").click()), button("QR code: location or link", qrSheet));
+  if (tab === "Media") grid.append(button("Choose photo or PNG", () => $("imageInput").click()), button("Photo slideshow", slideSheet, {id:"slideshow"}), button("Choose video", () => $("videoInput").click()), button("QR code: location or link", qrSheet));
   if (tab === "Audio") grid.append(button("Choose music", () => $("musicInput").click()));
   if (tab === "Text") grid.append(button("Countdown", countdownSheet, {id:"countdownButton"}));
   if (tab === "Text") for (const [label, extra] of [["Heading",{size:80,bold:true}], ["Body",{size:36}], ["Script",{size:64,font:"cursive"}], ["Urdu",{size:56,font:"nastaliq",text:"اپنا متن لکھیں"}], ["Arabic",{size:56,font:"naskh",text:"اكتب النص هنا"}]])
@@ -2103,6 +2103,63 @@ async function importImage(f, rect = {x:0, y:0, w:1, h:1}){
   const id = uid(); assets[id] = c.toDataURL(f.type === "image/png" ? "image/png" : "image/jpeg", .88);
   return {id, w:c.width, h:c.height};
 }
+/* ---------- many photos, one after another ---------- */
+const MAX_SLIDES = 12;
+let slides = {seconds:3, move:"Fade", fill:true};
+function slideSheet(){
+  if (path.length) return status("Leave the group first.");
+  pause();
+  const form = h("div", {}, h("h3", {textContent:"Photo slideshow"}), h("small", {textContent:"Choose up to " + MAX_SLIDES + " photos. They play one after another from the playhead. Each stays a normal layer you can edit."}));
+  choose(form, "Seconds each", [2, 3, 4, 5, 6].map(n => n + " s"), slides.seconds + " s", v => slides.seconds = parseInt(v));
+  choose(form, "Movement", ["Fade", "Slide", "Slow zoom"], slides.move, v => slides.move = v);
+  choose(form, "Size", ["Fill the screen", "Show whole photo"], slides.fill ? "Fill the screen" : "Show whole photo", v => slides.fill = v === "Fill the screen");
+  form.append(button("Choose photos", () => { closeSheet(); $("slideInput").click(); }, {className:"big go", id:"chooseSlides"}), button("Cancel", closeSheet, {className:"big"}));
+  sheet(form);
+}
+async function addSlides(files){
+  const want = {...slides}, over = .5, [W, H] = stageSize(P);
+  const first = +Math.max(0, Math.min(T, P.duration - .5)).toFixed(2);
+  const each = Math.min(want.seconds, (60 - first) / Math.min(files.length, MAX_SLIDES));
+  if (each < 1) return status("Not enough time left on the card. Move the playhead earlier.");
+  status("Adding photos...");
+  const made = [];
+  let bad = 0;
+  for (const f of files.slice(0, MAX_SLIDES)) {
+    try {
+      let rect;
+      if (want.fill) {
+        const im = await loadImage(await readFile(f, "readAsDataURL")), w = Math.min(im.width, im.height * W / H), hh = w * H / W;
+        rect = {x:(im.width - w) / 2 / im.width, y:(im.height - hh) / 2 / im.height, w:w / im.width, h:hh / im.height};
+      }
+      made.push(await importImage(f, rect));
+    } catch (e) { bad++; }
+  }
+  if (screen !== "editor" || path.length) return;
+  if (!made.length) return status("Could not read these photos.");
+  const total = first + each * made.length, old = P.duration;
+  // a longer card: what lasted to the end still does
+  if (total > old) {
+    P.duration = Math.min(60, Math.ceil(total));
+    for (const L of P.layers) if (L.end >= old) L.end = P.duration;
+  }
+  const list = made.map((m, i) => {
+    const k = want.fill ? Math.max(W / m.w, H / m.h) : Math.min(W * .9 / m.w, H * .9 / m.h);
+    const start = +(first + i * each).toFixed(2), end = +Math.min(P.duration, start + each + (i < made.length - 1 ? over : 0)).toFixed(2);
+    const L = newLayer("image", {name:"Slide " + (i + 1), asset:m.id, w:Math.round(m.w * k), h:Math.round(m.h * k), start, end});
+    if (want.fill) L.shadowOn = false;
+    applyPreset(L, want.move === "Slide" ? "Slide left" : "Fade in");
+    if (want.move === "Slow zoom") { addKey(L.scale, 0, L.scale.v, CURVES.Linear); addKey(L.scale, +(end - start).toFixed(2), +(L.scale.v * 1.12).toFixed(3), CURVES.Linear); }
+    return L;
+  });
+  // photos that fill the screen go behind the words already there
+  if (want.fill) P.layers.unshift(...list); else P.layers.push(...list);
+  commit(); refresh();
+  status(made.length + " photos added." + (files.length > MAX_SLIDES ? " Only the first " + MAX_SLIDES + " were used." : "") + (bad ? " " + bad + " could not be read." : ""));
+}
+$("slideInput").onchange = e => {
+  const files = [...e.target.files]; e.target.value = "";
+  if (files.length && screen === "editor") addSlides(files);
+};
 $("imageInput").onchange = async e => {
   const f = e.target.files[0]; e.target.value = "";
   if (!f || screen !== "editor") return;
