@@ -141,6 +141,7 @@ async function goHome(){
   let drafts = [];
   try { drafts = await allDrafts(); } catch (e) { status("Could not read saved projects."); }
   const mine = drafts.filter(d => d.template);
+  remindBackup(drafts);
   $("myTemplatesBox").hidden = !mine.length;
   const row_ = d => {
     const thumb = h("canvas", {width:144, height:144});
@@ -2656,7 +2657,7 @@ async function openText(text){
 $("openFile").onclick = () => native ? native.pickFile() : $("fileInput").click();
 
 /* ---------- backup of everything saved in the app ---------- */
-const BACKUP_HEAD = "MRMBACKUP1:", PART_LIMIT = () => MAX_FILE - 1024 * 1024;
+const BACKED_UP = "mrm.backedUp", BACKUP_HEAD = "MRMBACKUP1:", PART_LIMIT = () => MAX_FILE - 1024 * 1024;
 // Every project and template, in as many files as their size needs.
 async function makeBackup(limit = PART_LIMIT()){
   const parts = [[]];
@@ -2677,6 +2678,11 @@ async function restoreBackup(text){
   const items = JSON.parse(text.slice(BACKUP_HEAD.length));
   if (!Array.isArray(items)) throw new Error("not a backup");
   if (screen === "editor") await saveDraft();
+  const sure = await new Promise(answer => {
+    sheet(h("h3", {textContent:"Restore this backup?"}), h("small", {textContent:items.length + " project(s) and template(s) are in the file. Only restore a backup you made yourself. Newer work on this phone is kept."}),
+      button("Restore", () => { closeSheet(); answer(true); }, {className:"big go", id:"doRestore"}), button("Cancel", () => { closeSheet(); answer(false); }, {className:"big"}));
+  });
+  if (!sure) return;
   const have = new Map((await allDrafts()).map(d => [d.id, d.updated]));
   let added = 0, kept = 0, bad = 0;
   for (const it of items.slice(0, 2000)) {
@@ -2701,6 +2707,8 @@ async function backupSheet(){
   const stamp = new Date().toISOString().slice(0, 10), many = made.files.length > 1;
   const save = made.files.map((text, i) => button(many ? "Save part " + (i + 1) + " of " + made.files.length : "Save backup", () => {
     closeSheet();
+    try { localStorage.setItem(BACKED_UP, Date.now()); } catch (e) {}
+    $("backupReminder").hidden = true;
     deliver(new Blob([text], {type:"application/octet-stream"}), "MRM-backup-" + stamp + (many ? "-part" + (i + 1) : "") + ".mrmbackup", "save");
   }, {className:"big go"}));
   sheet(h("h3", {textContent:"Backup"}), h("small", {textContent:"One file with all your projects, templates and guest lists. Keep it somewhere safe, like Google Drive. It contains your guests' names, so share it with care."}),
@@ -2709,7 +2717,15 @@ async function backupSheet(){
     button("Restore from a backup file", () => { closeSheet(); $("openFile").onclick(); }, {className:"big", id:"restore"}),
     button("Cancel", closeSheet, {className:"big"}));
 }
-$("backup").onclick = backupSheet;
+$("backup").onclick = $("backupReminder").onclick = backupSheet;
+// A nudge on the first screen: work that only this phone has is easy to lose.
+function remindBackup(drafts){
+  let last = 0;
+  try { last = +localStorage.getItem("mrm.backedUp") || 0; } catch (e) {}
+  const due = last ? Date.now() - last > 14 * 86400000 && drafts.some(d => d.updated > last) : drafts.length >= 3;
+  $("backupReminder").hidden = !due;
+  $("backupReminder").textContent = last ? "Your last backup is over two weeks old. Back up now" : "Your work is only on this phone. Back up now";
+}
 $("fileInput").onchange = async e => {
   const f = e.target.files[0]; e.target.value = "";
   if (!f) return;

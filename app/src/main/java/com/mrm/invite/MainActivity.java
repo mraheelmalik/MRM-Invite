@@ -30,7 +30,7 @@ public class MainActivity extends Activity {
     private static final int PICK_MEDIA = 1, PICK_MRM = 2, SAVE_MRM = 3;
     private static final int MAX_BYTES = 80 * 1024 * 1024;
 
-    private WebView web;
+    WebView web; // read by the device test
     private ValueCallback<Uri[]> mediaCallback;
     private volatile String pendingOpen;
     private File outgoing;
