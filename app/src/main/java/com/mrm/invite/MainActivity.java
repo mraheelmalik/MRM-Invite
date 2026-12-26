@@ -136,7 +136,6 @@ public class MainActivity extends Activity {
         runOnUiThread(() -> Toast.makeText(this, text, Toast.LENGTH_LONG).show());
     }
 
-    @Override
     // One file, or all of them when several were marked in the picker.
     static Uri[] pickedFiles(int result, Intent data) {
         if (result == RESULT_OK && data != null && data.getClipData() != null) {
@@ -148,6 +147,7 @@ public class MainActivity extends Activity {
         return WebChromeClient.FileChooserParams.parseResult(result, data);
     }
 
+    @Override
     protected void onActivityResult(int request, int result, Intent data) {
         if (request == PICK_MEDIA && mediaCallback != null) {
             lastPick = result == RESULT_OK && data != null ? data.getData() : null;
