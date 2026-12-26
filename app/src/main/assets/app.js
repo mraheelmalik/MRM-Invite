@@ -2637,6 +2637,7 @@ async function openText(text){
   if (recording) return;
   text = text.replace(/^\uFEFF/, "");
   try {
+    if (text.startsWith(BACKUP_HEAD)) return await restoreBackup(text);
     if (text.startsWith(MRM_HEAD)) {
       const r = fromMrm(text); // view only: never saved as a draft
       if (screen === "editor") await saveDraft();
@@ -2653,6 +2654,62 @@ async function openText(text){
   } catch (e) { status("This is not a valid MRM Invite file."); }
 }
 $("openFile").onclick = () => native ? native.pickFile() : $("fileInput").click();
+
+/* ---------- backup of everything saved in the app ---------- */
+const BACKUP_HEAD = "MRMBACKUP1:", PART_LIMIT = () => MAX_FILE - 1024 * 1024;
+// Every project and template, in as many files as their size needs.
+async function makeBackup(limit = PART_LIMIT()){
+  const parts = [[]];
+  let size = 0, left = 0;
+  for (const d of await allDrafts()) {
+    let guests = null;
+    try { guests = localStorage.getItem("guests:" + d.id); } catch (e) {}
+    const item = JSON.stringify({id:d.id, updated:d.updated, template:!!d.template, project:d.project, assets:d.assets, thumb:d.thumb, guests});
+    const bytes = new Blob([item]).size;
+    if (bytes > limit) { left++; continue; }
+    if (size + bytes > limit) { parts.push([]); size = 0; }
+    parts[parts.length - 1].push(item); size += bytes + 1;
+  }
+  return {left, files:parts.filter(p => p.length).map(p => BACKUP_HEAD + "[" + p.join(",") + "]")};
+}
+// A backup is a file like any other, so nothing in it is trusted.
+async function restoreBackup(text){
+  const items = JSON.parse(text.slice(BACKUP_HEAD.length));
+  if (!Array.isArray(items)) throw new Error("not a backup");
+  if (screen === "editor") await saveDraft();
+  const have = new Map((await allDrafts()).map(d => [d.id, d.updated]));
+  let added = 0, kept = 0, bad = 0;
+  for (const it of items.slice(0, 2000)) {
+    try {
+      if (!/^[a-z0-9]{1,40}$/i.test(it.id)) throw new Error("id");
+      const updated = +it.updated || 0;
+      // work that is newer on this phone is never replaced by an older copy
+      if (have.has(it.id) && have.get(it.id) >= updated) { kept++; continue; }
+      const clean = sanitize(it.project, it.assets);
+      const thumb = typeof it.thumb === "string" && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(it.thumb) ? it.thumb : "";
+      await putDraft({id:it.id, updated, template:it.template === true, project:clean.project, assets:clean.assets, thumb});
+      try { if (typeof it.guests === "string" && it.guests.length < 500000 && !localStorage.getItem("guests:" + it.id)) localStorage.setItem("guests:" + it.id, it.guests); } catch (e) {}
+      added++;
+    } catch (e) { bad++; }
+  }
+  await goHome();
+  status(added + " restored." + (kept ? " " + kept + " already here." : "") + (bad ? " " + bad + " could not be read." : ""));
+}
+async function backupSheet(){
+  let made;
+  try { made = await makeBackup(); } catch (e) { return status("Could not read saved projects."); }
+  const stamp = new Date().toISOString().slice(0, 10), many = made.files.length > 1;
+  const save = made.files.map((text, i) => button(many ? "Save part " + (i + 1) + " of " + made.files.length : "Save backup", () => {
+    closeSheet();
+    deliver(new Blob([text], {type:"application/octet-stream"}), "MRM-backup-" + stamp + (many ? "-part" + (i + 1) : "") + ".mrmbackup", "save");
+  }, {className:"big go"}));
+  sheet(h("h3", {textContent:"Backup"}), h("small", {textContent:"One file with all your projects, templates and guest lists. Keep it somewhere safe, like Google Drive. It contains your guests' names, so share it with care."}),
+    ...(save.length ? save : [h("p", {textContent:"There is nothing to back up yet."})]),
+    ...(made.left ? [h("small", {textContent:made.left + " project(s) are too large for a backup file. Export them as .tmrm instead."})] : []),
+    button("Restore from a backup file", () => { closeSheet(); $("openFile").onclick(); }, {className:"big", id:"restore"}),
+    button("Cancel", closeSheet, {className:"big"}));
+}
+$("backup").onclick = backupSheet;
 $("fileInput").onchange = async e => {
   const f = e.target.files[0]; e.target.value = "";
   if (!f) return;
