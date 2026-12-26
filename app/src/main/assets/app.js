@@ -140,15 +140,27 @@ async function goHome(){
   const list = $("projects");
   let drafts = [];
   try { drafts = await allDrafts(); } catch (e) { status("Could not read saved projects."); }
-  list.replaceChildren(...drafts.map(d => {
+  const mine = drafts.filter(d => d.template);
+  $("myTemplatesBox").hidden = !mine.length;
+  const row_ = d => {
     const thumb = h("canvas", {width:144, height:144});
     if (d.thumb) { const im = new Image(); im.onload = () => thumb.getContext("2d").drawImage(im, (144 - im.width) / 2, (144 - im.height) / 2); im.src = d.thumb; }
     const info = h("div", {}, h("b", {textContent:d.project.name}), h("small", {textContent:`${d.project.ratio} · ${d.project.res}p · ${d.project.fps}fps · ${d.project.duration}s`}));
-    info.onclick = thumb.onclick = () => edit(d.id, d.project, d.assets);
+    // a saved template is never changed by using it: a new project is made from it
+    info.onclick = thumb.onclick = () => d.template ? create(d.project, d.assets) : edit(d.id, d.project, d.assets);
     return h("div", {className:"project"}, thumb, info,
       button("Delete", () => sheet(h("h3", {textContent:`Delete "${d.project.name}"?`}),
         h("div", {className:"chips"}, button("Delete", async () => { await deleteDraft(d.id); closeSheet(); goHome(); }), button("Cancel", closeSheet)))));
-  }));
+  };
+  list.replaceChildren(...drafts.filter(d => !d.template).map(row_));
+  $("myTemplates").replaceChildren(...mine.map(row_));
+}
+async function saveAsTemplate(){
+  const whole = full();
+  try {
+    await putDraft({id:"t" + uid(), template:true, updated:Date.now(), project:JSON.parse(JSON.stringify(whole)), assets:usedAssets(whole, assets), thumb:thumbnail(whole)});
+    closeSheet(); status("Saved. Find it under My Templates on the first screen.");
+  } catch (e) { status("Could not save the template. Phone storage may be full."); }
 }
 for (const [kind, label] of Object.entries(TEMPLATES)) {
   const p = template(kind), dot = h("i");
@@ -208,7 +220,7 @@ function settingsSheet(){
   pause();
   const form = h("div", {}, h("h3", {textContent:"Project settings"}));
   const done = () => { commit(); refresh(); };
-  form.append(button("Color themes", themeSheet, {className:"big go", id:"themes"}));
+  form.append(button("Color themes", themeSheet, {className:"big go", id:"themes"}), button("Save as my template", saveAsTemplate, {className:"big", id:"saveTemplate"}));
   const Cap = v => v[0].toUpperCase() + v.slice(1);
   choose(form, "Opening", OPENINGS.map(Cap), Cap(P.opening), v => { P.opening = v.toLowerCase(); done(); });
   field(form, "Opening text", h("input", {type:"text", id:"openingText", dir:"auto", maxLength:40, value:P.openingText, onchange:e => { P.openingText = e.target.value; done(); }}));
@@ -2154,12 +2166,30 @@ async function addSlides(files){
   // photos that fill the screen go behind the words already there
   if (want.fill) P.layers.unshift(...list); else P.layers.push(...list);
   commit(); refresh();
-  status(made.length + " photos added." + (files.length > MAX_SLIDES ? " Only the first " + MAX_SLIDES + " were used." : "") + (bad ? " " + bad + " could not be read." : ""));
+  status(made.length + " photos added." + (bad ? " " + bad + " could not be read." : ""));
 }
 $("slideInput").onchange = e => {
   const files = [...e.target.files]; e.target.value = "";
-  if (files.length && screen === "editor") addSlides(files);
+  if (files.length && screen === "editor") files.length > 1 ? orderSheet(files.slice(0, MAX_SLIDES), files.length) : addSlides(files);
 };
+// The phone decides the order in which it hands over files, so the user can set it here.
+function orderSheet(files, picked){
+  const urls = new Map(files.map(f => [f, URL.createObjectURL(f)]));
+  const list = h("div");
+  const done = () => { for (const u of urls.values()) URL.revokeObjectURL(u); closeSheet(); };
+  const go = h("button", {className:"big go", id:"addSlides", onclick:() => { done(); addSlides(files); }});
+  const move = (i, to) => { const [f] = files.splice(i, 1); files.splice(to, 0, f); fill(); };
+  const fill = () => {
+    list.replaceChildren(...files.map((f, i) => h("div", {className:"slideRow"}, h("b", {textContent:i + 1}), h("img", {src:urls.get(f), alt:""}), h("span", {textContent:f.name, dir:"auto"}),
+      button("\u2191", () => move(i, i - 1), {disabled:!i, ariaLabel:"Move up"}),
+      button("\u2193", () => move(i, i + 1), {disabled:i === files.length - 1, ariaLabel:"Move down"}),
+      button("\u2715", () => { files.splice(i, 1); files.length ? fill() : done(); }, {ariaLabel:"Remove"}))));
+    go.textContent = "Add " + files.length + (files.length === 1 ? " photo" : " photos");
+  };
+  fill();
+  sheet(h("h3", {textContent:"Order of the photos"}), h("small", {textContent:picked > MAX_SLIDES ? "Only the first " + MAX_SLIDES + " are used." : "The first one plays first."}),
+    list, go, button("Cancel", done, {className:"big"}));
+}
 $("imageInput").onchange = async e => {
   const f = e.target.files[0]; e.target.value = "";
   if (!f || screen !== "editor") return;

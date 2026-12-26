@@ -99,6 +99,8 @@ button:disabled{opacity:.3}
 .big small{display:block;color:#777}
 input[type=file]{display:none}
 #sheet .check{display:flex;align-items:center;gap:8px;margin:10px 0;font-size:14px}.check input{width:20px;height:20px}
+.slideRow{display:flex;align-items:center;gap:6px;margin:6px 0;font-size:12px}.slideRow img{width:44px;height:44px;object-fit:cover;border-radius:6px}.slideRow span{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#sheet .slideRow button{width:36px;height:36px;padding:0;flex:none}.slideRow button:disabled{opacity:.3}
 #cropper{display:block;margin:10px auto;touch-action:none;border-radius:8px;background:#000}
 .themes{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin:12px 0}
 #sheet .themes button{background:#fff;color:#1e2138;border-radius:12px;padding:8px;font-size:12px}
@@ -246,6 +248,7 @@ svg{width:22px;height:22px;vertical-align:middle}
   <header><h1>MRM Invite</h1><button id="openFile" class="pill">Open file</button></header>
   <div id="homeScroll">
     <h2>Explore Templates</h2><div id="templates"></div>
+    <div id="myTemplatesBox" hidden><h2>My Templates</h2><div id="myTemplates"></div></div>
     <h2>Latest projects</h2>
     <button id="create" class="create">＋ Create New Project</button>
     <div id="projects"></div>
