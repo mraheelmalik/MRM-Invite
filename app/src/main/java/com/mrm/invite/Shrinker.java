@@ -46,6 +46,16 @@ final class Shrinker {
         EditedMediaItem edited = new EditedMediaItem.Builder(item)
                 .setEffects(new Effects(ImmutableList.of(), ImmutableList.of(Presentation.createForHeight(height))))
                 .build();
+        run(context, edited, bitrate, out, done);
+    }
+
+    /** The whole video again as H.264 and AAC in an MP4 file, which chat apps can play. */
+    void convert(Context context, Uri source, int bitrate, File out, Done done) {
+        cancel();
+        run(context, new EditedMediaItem.Builder(MediaItem.fromUri(source)).build(), bitrate, out, done);
+    }
+
+    private void run(Context context, EditedMediaItem edited, int bitrate, File out, Done done) {
         Transformer transformer = new Transformer.Builder(context)
                 .setVideoMimeType(MimeTypes.VIDEO_H264)
                 .setAudioMimeType(MimeTypes.AUDIO_AAC)

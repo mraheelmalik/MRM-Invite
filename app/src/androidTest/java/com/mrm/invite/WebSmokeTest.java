@@ -7,6 +7,8 @@ import android.app.Instrumentation;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ResolveInfo;
+import android.media.MediaExtractor;
+import android.media.MediaFormat;
 import android.net.Uri;
 import android.util.Log;
 
@@ -18,6 +20,7 @@ import org.json.JSONTokener;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
+import java.io.File;
 import java.util.Iterator;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -83,7 +86,38 @@ public class WebSmokeTest {
         for (String name : new String[]{"templates", "mrm", "tmrm", "storage", "backup", "tint", "play", "opening", "video"})
             assertEquals(name, "true", String.valueOf(out.get(name)));
         assertEquals("page errors", "", out.getString("errors"));
+        exportedVideoIsMp4(screen);
         screen.finish();
+    }
+
+    // A card with music, exported the way the app really does it, must end up as H.264 and AAC.
+    private void exportedVideoIsMp4(MainActivity screen) throws Exception {
+        File shared = new File(device.getTargetContext().getCacheDir(), "shared");
+        File mp4 = new File(shared, "smoke.mp4");
+        mp4.delete();
+        run(screen, "(()=>{const n=8000*3,b=new Uint8Array(44+n*2),v=new DataView(b.buffer);"
+                + "const put=(at,s)=>[...s].forEach((c,i)=>b[at+i]=c.charCodeAt(0));"
+                + "put(0,'RIFF');v.setUint32(4,36+n*2,true);put(8,'WAVEfmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);"
+                + "v.setUint32(24,8000,true);v.setUint32(28,16000,true);v.setUint16(32,2,true);v.setUint16(34,16,true);put(36,'data');v.setUint32(40,n*2,true);"
+                + "for(let i=0;i<n;i++)v.setInt16(44+i*2,Math.sin(i*.35)*12000,true);"
+                + "let s='';for(const x of b)s+=String.fromCharCode(x);"
+                + "assets.ismoke='data:audio/wav;base64,'+btoa(s);P.music='ismoke';P.name='smoke';P.opening='none';P.duration=3;setTime(0);exportVideo()})();0");
+        long began = System.currentTimeMillis(), size = -1;
+        // wait until the file is there and has stopped growing
+        while (System.currentTimeMillis() - began < 150_000) {
+            Thread.sleep(3000);
+            if (mp4.length() > 0 && mp4.length() == size) break;
+            size = mp4.length();
+        }
+        assertTrue("no mp4 was made; files: " + java.util.Arrays.toString(shared.list()), mp4.length() > 5000);
+        MediaExtractor tracks = new MediaExtractor();
+        tracks.setDataSource(mp4.getAbsolutePath());
+        StringBuilder kinds = new StringBuilder();
+        for (int i = 0; i < tracks.getTrackCount(); i++) kinds.append(tracks.getTrackFormat(i).getString(MediaFormat.KEY_MIME)).append(' ');
+        tracks.release();
+        Log.i("ShrinkerTest", "exported video: " + mp4.length() + " bytes, " + kinds);
+        assertTrue("video track " + kinds, kinds.toString().contains("video/avc"));
+        assertTrue("sound track " + kinds, kinds.toString().contains("audio/mp4a"));
     }
 
     /** A file a chat app hands over, such as a backup, is offered to this app. */

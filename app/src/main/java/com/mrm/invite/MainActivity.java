@@ -8,6 +8,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.provider.CalendarContract;
 import android.util.Base64;
+import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -38,6 +39,7 @@ public class MainActivity extends Activity {
     private volatile File pendingSave;
     private volatile Uri lastPick;
     private final Shrinker shrinker = new Shrinker();
+    private final Shrinker converter = new Shrinker();
     private volatile String shrinkState = "idle";
     private int shrinkRun;
 
@@ -323,13 +325,32 @@ public class MainActivity extends Activity {
                 if (action.startsWith("wa:")) whatsApp(file, mime, action.substring(3));
                 else if ("save".equals(action)) save(file, mime);
                 else if ("share".equals(action)) share(file, mime);
-                else new AlertDialog.Builder(MainActivity.this)
-                        .setTitle("Video ready")
-                        .setPositiveButton("Share", (d, w) -> share(file, mime))
-                        .setNegativeButton("Save", (d, w) -> save(file, mime))
-                        .show();
+                else if (file.getName().endsWith(".webm")) makeMp4(file);
+                else videoReady(file, mime);
             });
         }
+    }
+
+    private void videoReady(File file, String mime) {
+        if (isFinishing()) return;
+        new AlertDialog.Builder(this)
+                .setTitle("Video ready")
+                .setPositiveButton("Share", (d, w) -> share(file, mime))
+                .setNegativeButton("Save", (d, w) -> save(file, mime))
+                .show();
+    }
+
+    // Older WebViews can only record WebM, which WhatsApp does not play as a video.
+    private void makeMp4(File webm) {
+        String name = webm.getName();
+        File mp4 = new File(webm.getParentFile(), name.substring(0, name.length() - ".webm".length()) + ".mp4");
+        toast("Making an MP4. Keep the app open...");
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        converter.convert(this, Uri.fromFile(webm), 8_000_000, mp4, ok -> {
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            if (ok) videoReady(mp4, "video/mp4");
+            else videoReady(webm, "video/webm");
+        });
     }
 
     // What to start for one of the buttons; null if the value is not usable.
