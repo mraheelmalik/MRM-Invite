@@ -64,6 +64,7 @@ public class WebSmokeTest {
             + "await step('tint',()=>{const c=document.createElement('canvas');c.width=c.height=4;const g=c.getContext('2d');"
             + "g.fillStyle='#ff0000';g.fillRect(0,0,4,4);g.globalCompositeOperation='color';g.fillStyle='#00ff00';g.fillRect(0,0,4,4);"
             + "const d=g.getImageData(1,1,1,1).data;return d[1]>d[0]});"
+            + "await step('tune',async()=>{addTune('festive');await wait(1500);const ok=!audio.paused&&audio.currentTime>0;pause();P.music='';return ok});"
             + "await step('play',async()=>{P.opening='none';setTime(0);play();await wait(2500);const t=T;pause();return t>1});"
             + "await step('opening',async()=>{P.opening='envelope';setTime(0);play();await wait(600);const held=T;await wait(2500);const t=T;pause();return held===0&&t>0.5});"
             + "await step('video',async()=>{P.duration=3;for(const L of P.layers){L.end=Math.min(L.end,3);L.start=Math.min(L.start,2)}"
@@ -84,7 +85,7 @@ public class WebSmokeTest {
             String name = names.next();
             Log.i("ShrinkerTest", "app check " + name + " = " + out.get(name));
         }
-        for (String name : new String[]{"templates", "mrm", "tmrm", "storage", "backup", "tint", "play", "opening", "video"})
+        for (String name : new String[]{"templates", "mrm", "tmrm", "storage", "backup", "tint", "tune", "play", "opening", "video"})
             assertEquals(name, "true", String.valueOf(out.get(name)));
         assertEquals("page errors", "", out.getString("errors"));
         exportedVideoIsMp4(screen);

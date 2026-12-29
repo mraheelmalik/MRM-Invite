@@ -1880,7 +1880,8 @@ function addPanel(parent){
     for (const text of list) grid.append(button(text, () => add("text", {name:phraseGroup, text, font, size:64, color:"#f2c76e"}), {className:"phrase " + font, dir:"rtl"}));
   }
   if (tab === "Media") grid.append(button("Choose photo or PNG", () => $("imageInput").click()), button("Photo slideshow", slideSheet, {id:"slideshow"}), button("Choose video", () => $("videoInput").click()), button("QR code: location or link", qrSheet));
-  if (tab === "Audio") grid.append(button("Choose music", () => $("musicInput").click()));
+  if (tab === "Audio") grid.append(button("Choose music", () => $("musicInput").click()),
+    ...Object.entries(TUNES).map(([key, t]) => button("♪ " + t.name, () => addTune(key), {className:"tune"})));
   if (tab === "Text") grid.append(button("Countdown", countdownSheet, {id:"countdownButton"}));
   if (tab === "Text") for (const [label, extra] of [["Heading",{size:80,bold:true}], ["Body",{size:36}], ["Script",{size:64,font:"cursive"}], ["Urdu",{size:56,font:"nastaliq",text:"اپنا متن لکھیں"}], ["Arabic",{size:56,font:"naskh",text:"اكتب النص هنا"}]])
     grid.append(button(label, () => { add("text", {name:label, ...extra}); open_("Edit"); }));
@@ -2365,6 +2366,15 @@ $("musicInput").onchange = async e => {
   status("Music added.");
 };
 
+// One of the app's own tunes becomes the card's music, and plays so that it can be heard at once.
+function addTune(key){
+  const data = tuneData(key);
+  const id = Object.keys(assets).find(k => assets[k] === data) || uid(); assets[id] = data;
+  act(() => { P.music = id; dock = ""; })();
+  setTime(0); play();
+  status(TUNES[key].name + " added. Tap Music on the timeline to change its volume.");
+}
+
 /* ---------- export ---------- */
 const fileName = ext => (P.name.replace(/[^\p{L}\p{N} _-]/gu, "").trim() || "invitation") + ext;
 // Large files cross to Android in pieces.
@@ -2556,22 +2566,40 @@ const sampleWords = () => samples ||= new Set(Object.keys(TEMPLATES).flatMap(k =
   template(k).layers.filter(l => ["Names", "Date", "Time", "Venue"].includes(l.name)).map(l => l.text.trim())));
 function cardProblems(now = Date.now()){
   const found = [], add = (text, id = "", at = null, fix = "") => found.push({text, id, at, fix});
-  const [W, H] = stageSize(P), moving = P.layers.some(l => l.type === "camera");
+  const [W, H] = stageSize(P), k = P.res / 720, cw = W * k, ch = H * k, moving = P.layers.some(l => l.type === "camera");
   const quote = s => { const one = s.replace(/\s+/g, " ").trim(); return "“" + (one.length > 28 ? one.slice(0, 27) + "…" : one) + "”"; };
   functionsOf(P).forEach((f, i) => {
     if (f.at && f.at < now) add((f.name || (i ? "Function " + (i + 1) : "The event")) + ": the date has already passed", "", null, "settings");
   });
   let countdown = false, guest = false;
-  // place: from a layer's own box to the picture; null inside a tilted layer, where it is not measured
-  const walk = (list, offset, place, top) => list.forEach(L => {
+  // Is a text wholly on the card at a moment, as the camera sees it? chain: the layer and the groups around it.
+  // A tilted group, or a linked layer inside a still one, cannot be measured and counts as on the card.
+  const onCard = (chain, T) => {
+    const top = chain[0].L, spot = cameraOf(P, T);
+    if (linking(P, spot) && !follows(top, spot) && top.children && anyFollows(top.children, spot)) return true;
+    const C = aim(P, T, top);
+    let place = new DOMMatrix(), quad = null;
+    for (const [i, {L, from}] of chain.entries()) {
+      const m = pose(L, T - from + L.start), last = i === chain.length - 1;
+      if (!last) { if (tiltOf(L, m)) return true; place = place.multiply(layerMatrix(m)); continue; }
+      const M = place.multiply(layerMatrix(m)), [w, h] = box(L);
+      quad = [[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]].map(([x, y]) => onPicture(M, x, y));
+      if (tiltOf(L, m)) {
+        const base = new DOMMatrix().translate(cw / 2, ch / 2).scale(k).multiply(C).multiply(place);
+        const local = quad.map(q => onPicture(place.inverse(), ...q));
+        return turned(base, m, local, cw, ch).every(([x, y]) => Math.abs(x - cw / 2) <= (W / 2 + 6) * k && Math.abs(y - ch / 2) <= (H / 2 + 6) * k);
+      }
+    }
+    return quad.every(q => { const [x, y] = onPicture(C, ...q); return Math.abs(x) <= W / 2 + 6 && Math.abs(y) <= H / 2 + 6; });
+  };
+  const walk = (list, offset, above) => list.forEach(L => {
     if (L.hidden || L.type === "camera") return;
-    const from = offset + L.start, to = Math.min(offset + L.end, P.duration), id = top || L.id;
+    const from = offset + L.start, to = Math.min(offset + L.end, P.duration), chain = [...above, {L, from}], id = chain[0].L.id;
     const label = L.type === "text" ? quote(L.text) : L.name;
     if (from >= P.duration) return add(label + " starts after the card has ended, so it is never seen", id);
-    const t = (from + to) / 2 - offset, m = pose(L, t), flat = place && !value(L.rx, t - L.start) && !value(L.ry, t - L.start);
-    const M = flat ? place.multiply(layerMatrix(m)) : null;
-    if (L.type === "group") return walk(L.children, from, M, id);
+    if (L.type === "group") return walk(L.children, from, chain);
     if (L.type !== "text") return;
+    const t = (from + to) / 2 - offset, m = pose(L, t);
     const at = offset + t, text = L.text.trim();
     if (!text) return add("An empty text layer", id, at);
     if (/\{(days|hours|minutes|seconds)\}/.test(text)) countdown = true;
@@ -2579,15 +2607,12 @@ function cardProblems(now = Date.now()){
     if (PLACEHOLDERS.includes(text) || sampleWords().has(text)) add(label + " is still the sample text", id, at);
     if (to - from < 1) add(label + " is on screen for less than a second", id, at);
     if (L.size * Math.abs(m.s * m.sy) < 18) add(label + " may be too small to read on a phone", id, at);
-    if (M && !moving) {
-      const [w, h] = box(L);
-      const out = [[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]].map(([x, y]) => onPicture(M, x, y))
-        .some(([x, y]) => Math.abs(x) > W / 2 + 6 || Math.abs(y) > H / 2 + 6);
-      if (out) add(label + " goes off the edge of the card", id, at);
-    }
+    // a camera may travel over the card, so then a text only has to be whole at some moment
+    const moments = moving ? Array.from({length:21}, (_, n) => from + (to - from) * (.02 + n * .048)) : [at];
+    if (!moments.some(T => onCard(chain, T))) add(label + (moving ? " is never fully on screen" : " goes off the edge of the card"), id, at);
   });
   eventAt = P.event;
-  inside(() => walk(P.layers, 0, new DOMMatrix(), ""));
+  inside(() => walk(P.layers, 0, []));
   if (countdown && !P.event) add("There is a countdown but no event date", "", null, "settings");
   if (guest) add("{name} is filled in only with “Cards for guests”. Other exports show it as written");
   return found;
