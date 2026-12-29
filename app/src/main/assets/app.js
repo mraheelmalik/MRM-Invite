@@ -2415,16 +2415,35 @@ const guestKey = () => "guests:" + draftId;
 function guestList(){
   let s;
   try { s = JSON.parse(localStorage.getItem(guestKey())); } catch (e) {}
-  return {names:String(s?.names || ""), sent:Array.isArray(s?.sent) ? s.sent : [], code:String(s?.code ?? "92"), direct:s?.direct !== false, pending:String(s?.pending || ""), reply:repliesIn(s?.reply)};
+  return {names:String(s?.names || ""), sent:Array.isArray(s?.sent) ? s.sent : [], code:String(s?.code ?? "92"), direct:s?.direct !== false, pending:String(s?.pending || ""), reply:repliesIn(s?.reply),
+    remind:String(s?.remind || REMINDER).slice(0, 500), reminded:Array.isArray(s?.reminded) ? s.reminded : []};
 }
 const saveGuests = s => { try { localStorage.setItem(guestKey(), JSON.stringify(s)); } catch (e) {} };
 // What each guest answered: 0 is not coming, 1 or more is how many people are coming. No entry is no answer yet.
 const MAX_PEOPLE = 20;
 const repliesIn = r => Object.fromEntries(Object.entries(r && typeof r === "object" ? r : {}).filter(([, n]) => Number.isInteger(n) && n >= 0 && n <= MAX_PEOPLE));
-const replyOf = (s, g) => Object.hasOwn(s.reply, keyOf(g)) ? s.reply[keyOf(g)] : null;
+// A guest is known by name and number. When only the name has been corrected, what was noted under
+// the old name is found by the number, as long as no guest on the list still has that old name.
+function notedKeys(s, g, keys){
+  if (keys.includes(keyOf(g))) return [keyOf(g)];
+  if (!g.phone) return [];
+  const listed = new Set(guestsIn(s.names).map(keyOf));
+  return keys.filter(k => k.endsWith("|" + g.phone) && !listed.has(k));
+}
+const replyOf = (s, g) => { const k = notedKeys(s, g, Object.keys(s.reply)).at(-1); return k === undefined ? null : s.reply[k]; };
+const wasSent = (s, g) => notedKeys(s, g, s.sent).length > 0;
 function setReply(guest, n){
-  const s = guestList(), rest = Object.entries(s.reply).filter(([k]) => k !== keyOf(guest));
+  const s = guestList(), old = notedKeys(s, guest, Object.keys(s.reply)), rest = Object.entries(s.reply).filter(([k]) => !old.includes(k));
   saveGuests({...s, reply:Object.fromEntries(n === null ? rest : [...rest, [keyOf(guest), n]])});
+}
+/* A guest who has not answered can be asked again. WhatsApp opens with the words written; the person presses send. */
+const REMINDER = "Dear {name}, we are waiting for your reply. Will you be joining us?";
+function remind(guest){
+  const s = guestList(), number = waNumber(guest.phone, s.code);
+  if (!number) return status("This number is not complete.");
+  saveGuests({...s, reminded:[...s.reminded.filter(k => k !== keyOf(guest)), keyOf(guest)]});
+  guestOpen("rsvp", number, s.remind.split(GUEST).join(guest.name), 0);
+  replySheet();
 }
 function replyTotals(){
   const s = guestList(), answers = guestsIn(s.names).map(g => replyOf(s, g));
@@ -2436,7 +2455,7 @@ let replyFilter = "All";
 function guestTable(){
   const s = guestList();
   const cell = v => { const t = /^[=+\-@\t]/.test(v) && !looksLikePhone(v) ? "'" + v : v; return /[",\r\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
-  const rows = guestsIn(s.names).map(g => { const n = replyOf(s, g); return [g.name, g.phone, s.sent.includes(keyOf(g)) ? "Yes" : "", n === null ? "" : n ? "Coming" : "Not coming", n === null ? "" : String(n)]; });
+  const rows = guestsIn(s.names).map(g => { const n = replyOf(s, g); return [g.name, g.phone, wasSent(s, g) ? "Yes" : "", n === null ? "" : n ? "Coming" : "Not coming", n === null ? "" : String(n)]; });
   // the mark at the start tells Excel that the letters are Unicode, so Urdu and Arabic names stay readable
   return "\ufeff" + [["Name", "Phone", "Sent", "Reply", "People"], ...rows].map(r => r.map(cell).join(",")).join("\r\n") + "\r\n";
 }
@@ -2450,15 +2469,22 @@ function replySheet(){
       new Option("No reply", ""), new Option("Not coming", "0"), ...Array.from({length:MAX_PEOPLE}, (_, i) => new Option("Coming: " + (i + 1), i + 1)));
     pick.value = n === null ? "" : String(n);
     pick.setAttribute("aria-label", "Reply from " + g.name);
-    return h("div", {className:"guest"}, h("span", {dir:"auto", textContent:g.name}), h("small", {textContent:s.sent.includes(keyOf(g)) ? "✓ sent" : ""}), pick);
+    const ask = n === null && waNumber(g.phone, s.code) ? [button(s.reminded.includes(keyOf(g)) ? "Again" : "Remind", () => remind(g), {className:"remind"})] : [];
+    return h("div", {className:"guest"}, h("span", {dir:"auto", textContent:g.name}), h("small", {textContent:wasSent(s, g) ? "✓ sent" : ""}), ...ask, pick);
   });
   const list = h("div", {className:"guests"}, ...rows.length ? rows : [h("small", {textContent:"No guest here."})]);
+  const words = [];
+  if (replyFilter === "No reply" && rows.length) {
+    const box_ = h("textarea", {dir:"auto", rows:2, maxLength:500, value:s.remind, oninput:() => saveGuests({...guestList(), remind:box_.value})});
+    box_.setAttribute("aria-label", "Reminder message");
+    words.push(h("small", {textContent:"Remind opens the guest's WhatsApp chat with this message. {name} becomes the name; you press send."}), box_);
+  }
   const at = $("sheet").querySelector(".guests")?.scrollTop || 0;
   sheet(h("h3", {textContent:"Replies"}),
     h("p", {className:"next", id:"totals"}, h("b", {textContent:t.people + (t.people === 1 ? " person coming" : " people coming")}),
       h("small", {textContent:`Coming: ${t.coming} · Not coming: ${t.no} · No reply: ${t.waiting}`})),
     h("div", {className:"chips"}, ...Object.keys(REPLY_FILTERS).map(f => button(f, () => { replyFilter = f; replySheet(); }, {className:replyFilter === f ? "on" : ""}))),
-    list,
+    ...words, list,
     button("Save list for Excel (CSV)", () => sendGuestTable("save"), {className:"big"}),
     button("Share list", () => sendGuestTable("share"), {className:"big"}),
     button("Back to guests", guestSheet, {className:"big"}));
@@ -2505,11 +2531,12 @@ async function sendGuest(guest, format){
 /* Send to all: one guest after another. WhatsApp does not let another app press its send button,
    so each chat is opened with the card ready. No app can see whether it was sent, so that is asked. */
 let queue = null, guestFormat = "Picture", autoNext = true;
-const waiting = () => { const sent = guestList().sent; return guestsIn(guestList().names).filter(g => !sent.includes(keyOf(g)) && !queue?.skipped.has(keyOf(g))); };
+const waiting = () => { const s = guestList(); return guestsIn(s.names).filter(g => !wasSent(s, g) && !queue?.skipped.has(keyOf(g))); };
 const pendingGuest = () => { const s = guestList(); return s.pending ? guestsIn(s.names).find(g => keyOf(g) === s.pending) : null; };
 function markGuest(guest, sent){
   const s = guestList(), key = keyOf(guest);
-  s.sent = s.sent.filter(k => k !== key);
+  const old = notedKeys(s, guest, s.sent);
+  s.sent = s.sent.filter(k => k !== key && !old.includes(k));
   if (sent) s.sent.push(key);
   saveGuests({...s, pending:""});
 }
@@ -2567,11 +2594,11 @@ function guestSheet(){
   const rows = h("div", {className:"guests"}), count = h("small", {});
   const replies = button("Replies: who is coming", replySheet, {className:"big", id:"replies"});
   const list = () => {
-    const sent = guestList().sent, all = guestsIn(area.value);
+    const noted = guestList(), all = guestsIn(area.value);
     replies.hidden = !all.length;
     count.textContent = all.length ? `${all.length} guests · ${all.filter(g => g.phone).length} with numbers` : "";
     rows.replaceChildren(...all.map(g => h("div", {className:"guest"}, h("span", {dir:"auto", textContent:g.name}), h("small", {textContent:g.phone}),
-      button(sent.includes(keyOf(g)) ? "✓ Again" : "Share", () => openGuest(g), {className:sent.includes(keyOf(g)) ? "done" : ""}))));
+      button(wasSent(noted, g) ? "✓ Again" : "Share", () => openGuest(g), {className:wasSent(noted, g) ? "done" : ""}))));
   };
   const file = h("input", {type:"file", hidden:true, onchange:async () => {
     const f = file.files[0]; file.value = "";
