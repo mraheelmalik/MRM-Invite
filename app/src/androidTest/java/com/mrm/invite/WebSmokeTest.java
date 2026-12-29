@@ -3,6 +3,7 @@ package com.mrm.invite;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
+import android.app.ActivityManager;
 import android.app.Instrumentation;
 import android.content.Context;
 import android.content.Intent;
@@ -103,6 +104,14 @@ public class WebSmokeTest {
                 + "let s='';for(const x of b)s+=String.fromCharCode(x);"
                 + "assets.ismoke='data:audio/wav;base64,'+btoa(s);P.music='ismoke';P.name='smoke';P.opening='none';P.duration=3;setTime(0);exportVideo()})();0");
         long began = System.currentTimeMillis(), size = -1;
+        // once the MP4 is being made, the user goes to another app; the service has to carry it on
+        boolean service = false;
+        while (!(service && mp4.exists()) && System.currentTimeMillis() - began < 90_000) {
+            Thread.sleep(50);
+            service |= workServiceInForeground();
+        }
+        assertTrue("no foreground service while the MP4 was made", service);
+        screen.moveTaskToBack(true);
         // wait until the file is there and has stopped growing
         while (System.currentTimeMillis() - began < 150_000) {
             Thread.sleep(3000);
@@ -118,6 +127,16 @@ public class WebSmokeTest {
         Log.i("ShrinkerTest", "exported video: " + mp4.length() + " bytes, " + kinds);
         assertTrue("video track " + kinds, kinds.toString().contains("video/avc"));
         assertTrue("sound track " + kinds, kinds.toString().contains("audio/mp4a"));
+        for (int i = 0; i < 40 && workServiceInForeground(); i++) Thread.sleep(500);
+        assertTrue("the service was left running", !workServiceInForeground());
+    }
+
+    @SuppressWarnings("deprecation")
+    private boolean workServiceInForeground() {
+        ActivityManager manager = (ActivityManager) device.getTargetContext().getSystemService(Context.ACTIVITY_SERVICE);
+        for (ActivityManager.RunningServiceInfo running : manager.getRunningServices(50))
+            if (running.service.getClassName().equals(WorkService.class.getName()) && running.foreground) return true;
+        return false;
     }
 
     /** A file a chat app hands over, such as a backup, is offered to this app. */

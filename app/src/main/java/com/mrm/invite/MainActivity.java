@@ -186,22 +186,25 @@ public class MainActivity extends Activity {
     private void stopShrink() {
         shrinkRun++;
         shrinker.cancel();
-        stopService(new Intent(this, WorkService.class));
+        endWork();
+    }
+
+    // One background service covers both jobs: preparing a video and making an MP4.
+    private void beginWork() {
+        WorkService.begin(this);
+    }
+
+    private void endWork() {
+        if (!shrinker.busy() && !converter.busy()) WorkService.end(this);
     }
 
     private void startShrink(long fromMs, long toMs, int height, int bitrate) {
         stopShrink();
         int run = shrinkRun;
-        try {
-            Intent work = new Intent(this, WorkService.class);
-            if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(work);
-            else startService(work);
-        } catch (RuntimeException e) {
-            // it still works while the app stays open
-        }
+        beginWork();
         shrinker.start(this, lastPick, fromMs, toMs, height, bitrate, shrunk(), ok -> {
             shrinkState = ok ? "done:" + shrunk().length() : "failed";
-            stopService(new Intent(this, WorkService.class));
+            endWork();
         });
         watchShrink(run);
     }
@@ -216,6 +219,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        converter.cancel();
         stopShrink();
         super.onDestroy();
     }
@@ -344,10 +348,12 @@ public class MainActivity extends Activity {
     private void makeMp4(File webm) {
         String name = webm.getName();
         File mp4 = new File(webm.getParentFile(), name.substring(0, name.length() - ".webm".length()) + ".mp4");
-        toast("Making an MP4. Keep the app open...");
+        toast("Making an MP4. You can use other apps meanwhile.");
+        beginWork();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         converter.convert(this, Uri.fromFile(webm), 8_000_000, mp4, ok -> {
             getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            endWork();
             if (ok) videoReady(mp4, "video/mp4");
             else videoReady(webm, "video/webm");
         });

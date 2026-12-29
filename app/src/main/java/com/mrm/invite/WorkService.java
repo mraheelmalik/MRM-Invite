@@ -4,6 +4,7 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.Service;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
@@ -12,6 +13,26 @@ import android.os.IBinder;
 /** Keeps the app alive while a video is being prepared, so the user may switch to another app. */
 public class WorkService extends Service {
     private static final String CHANNEL = "work";
+    // Stopping a foreground service before it has shown its notification crashes the app,
+    // so a stop that comes that early is remembered. All of this runs on the main thread.
+    private static boolean starting, stopWanted;
+
+    static void begin(Context context) {
+        stopWanted = false;
+        starting = true;
+        try {
+            Intent work = new Intent(context, WorkService.class);
+            if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(work);
+            else context.startService(work);
+        } catch (RuntimeException e) {
+            starting = false; // the work still runs while the app stays open
+        }
+    }
+
+    static void end(Context context) {
+        if (starting) stopWanted = true;
+        else context.stopService(new Intent(context, WorkService.class));
+    }
 
     @Override
     public IBinder onBind(Intent intent) {
@@ -39,6 +60,8 @@ public class WorkService extends Service {
         } catch (RuntimeException e) {
             stopSelf(); // the video is still prepared while the app stays open
         }
+        starting = false;
+        if (stopWanted) stopSelf();
         return START_NOT_STICKY;
     }
 

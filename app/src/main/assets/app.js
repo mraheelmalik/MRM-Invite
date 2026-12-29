@@ -2548,13 +2548,72 @@ function guestSheet(){
   sheet(...parts);
   list();
 }
+/* ---------- check the card before it is sent ---------- */
+const PLACEHOLDERS = ["Your text", "اپنا متن لکھیں", "اكتب النص هنا"];
+// The names, dates and places that come with the templates, which every user has to replace.
+let samples = null;
+const sampleWords = () => samples ||= new Set(Object.keys(TEMPLATES).flatMap(k =>
+  template(k).layers.filter(l => ["Names", "Date", "Time", "Venue"].includes(l.name)).map(l => l.text.trim())));
+function cardProblems(now = Date.now()){
+  const found = [], add = (text, id = "", at = null, fix = "") => found.push({text, id, at, fix});
+  const [W, H] = stageSize(P), moving = P.layers.some(l => l.type === "camera");
+  const quote = s => { const one = s.replace(/\s+/g, " ").trim(); return "“" + (one.length > 28 ? one.slice(0, 27) + "…" : one) + "”"; };
+  functionsOf(P).forEach((f, i) => {
+    if (f.at && f.at < now) add((f.name || (i ? "Function " + (i + 1) : "The event")) + ": the date has already passed", "", null, "settings");
+  });
+  let countdown = false, guest = false;
+  // place: from a layer's own box to the picture; null inside a tilted layer, where it is not measured
+  const walk = (list, offset, place, top) => list.forEach(L => {
+    if (L.hidden || L.type === "camera") return;
+    const from = offset + L.start, to = Math.min(offset + L.end, P.duration), id = top || L.id;
+    const label = L.type === "text" ? quote(L.text) : L.name;
+    if (from >= P.duration) return add(label + " starts after the card has ended, so it is never seen", id);
+    const t = (from + to) / 2 - offset, m = pose(L, t), flat = place && !value(L.rx, t - L.start) && !value(L.ry, t - L.start);
+    const M = flat ? place.multiply(layerMatrix(m)) : null;
+    if (L.type === "group") return walk(L.children, from, M, id);
+    if (L.type !== "text") return;
+    const at = offset + t, text = L.text.trim();
+    if (!text) return add("An empty text layer", id, at);
+    if (/\{(days|hours|minutes|seconds)\}/.test(text)) countdown = true;
+    if (text.includes(GUEST)) guest = true;
+    if (PLACEHOLDERS.includes(text) || sampleWords().has(text)) add(label + " is still the sample text", id, at);
+    if (to - from < 1) add(label + " is on screen for less than a second", id, at);
+    if (L.size * Math.abs(m.s * m.sy) < 18) add(label + " may be too small to read on a phone", id, at);
+    if (M && !moving) {
+      const [w, h] = box(L);
+      const out = [[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]].map(([x, y]) => onPicture(M, x, y))
+        .some(([x, y]) => Math.abs(x) > W / 2 + 6 || Math.abs(y) > H / 2 + 6);
+      if (out) add(label + " goes off the edge of the card", id, at);
+    }
+  });
+  eventAt = P.event;
+  inside(() => walk(P.layers, 0, new DOMMatrix(), ""));
+  if (countdown && !P.event) add("There is a countdown but no event date", "", null, "settings");
+  if (guest) add("{name} is filled in only with “Cards for guests”. Other exports show it as written");
+  return found;
+}
+function checkSheet(){
+  const list = cardProblems();
+  const go = p => () => {
+    closeSheet();
+    if (p.fix === "settings") return settingsSheet();
+    if (p.at !== null) T = clamp(p.at, 0, P.duration);
+    if (p.id) select(p.id); else refresh();
+  };
+  sheet(h("h3", {textContent:list.length ? "Check before sending" : "Nothing to fix"}),
+    h("p", {textContent:list.length ? "Tap a line to go to it." : "No problem was found. Still read the names and the date once yourself."}),
+    ...list.map(p => button(p.text, go(p), {className:"big problem", dir:"auto"})),
+    button("Back to export", exportSheet, {className:"big"}));
+}
 function exportSheet(){
   pause(); leaveAll(); refresh(); saveDraft();
+  const count = cardProblems().length;
   const pick = (title, note, fn) => h("button", {className:"big", onclick:fn}, h("b", {textContent:title}), h("small", {textContent:note}));
   const format = ext => sheet(h("h3", {textContent:"Export " + ext}),
     pick("Share", "Send it with WhatsApp or another app", () => exportFile(ext, "share")),
     pick("Save", "Keep a copy on this phone", () => exportFile(ext, "save")));
   sheet(h("h3", {textContent:"Export as"}),
+    pick("Check card", count ? count + (count === 1 ? " thing" : " things") + " to look at before sending" : "No problems found", checkSheet),
     pick(".mrm  —  Invitation", "Opens in MRM Invite to watch only. Your draft stays editable.", () => format(".mrm")),
     pick(".tmrm  —  Editable template", "XML project file. Anyone who imports it gets their own editable copy.", () => format(".tmrm")),
     pick("Video", "Plays without the app", () => { closeSheet(); exportVideo(); }),
