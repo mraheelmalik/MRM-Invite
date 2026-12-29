@@ -2415,9 +2415,55 @@ const guestKey = () => "guests:" + draftId;
 function guestList(){
   let s;
   try { s = JSON.parse(localStorage.getItem(guestKey())); } catch (e) {}
-  return {names:String(s?.names || ""), sent:Array.isArray(s?.sent) ? s.sent : [], code:String(s?.code ?? "92"), direct:s?.direct !== false, pending:String(s?.pending || "")};
+  return {names:String(s?.names || ""), sent:Array.isArray(s?.sent) ? s.sent : [], code:String(s?.code ?? "92"), direct:s?.direct !== false, pending:String(s?.pending || ""), reply:repliesIn(s?.reply)};
 }
 const saveGuests = s => { try { localStorage.setItem(guestKey(), JSON.stringify(s)); } catch (e) {} };
+// What each guest answered: 0 is not coming, 1 or more is how many people are coming. No entry is no answer yet.
+const MAX_PEOPLE = 20;
+const repliesIn = r => Object.fromEntries(Object.entries(r && typeof r === "object" ? r : {}).filter(([, n]) => Number.isInteger(n) && n >= 0 && n <= MAX_PEOPLE));
+const replyOf = (s, g) => Object.hasOwn(s.reply, keyOf(g)) ? s.reply[keyOf(g)] : null;
+function setReply(guest, n){
+  const s = guestList(), rest = Object.entries(s.reply).filter(([k]) => k !== keyOf(guest));
+  saveGuests({...s, reply:Object.fromEntries(n === null ? rest : [...rest, [keyOf(guest), n]])});
+}
+function replyTotals(){
+  const s = guestList(), answers = guestsIn(s.names).map(g => replyOf(s, g));
+  return {coming:answers.filter(n => n > 0).length, people:answers.reduce((sum, n) => sum + (n || 0), 0), no:answers.filter(n => n === 0).length, waiting:answers.filter(n => n === null).length};
+}
+const REPLY_FILTERS = {"All":() => true, "No reply":n => n === null, "Coming":n => n > 0, "Not coming":n => n === 0};
+let replyFilter = "All";
+// The list as a table for Excel. A cell that could be taken for a formula is kept as text.
+function guestTable(){
+  const s = guestList();
+  const cell = v => { const t = /^[=+\-@\t]/.test(v) && !looksLikePhone(v) ? "'" + v : v; return /[",\r\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
+  const rows = guestsIn(s.names).map(g => { const n = replyOf(s, g); return [g.name, g.phone, s.sent.includes(keyOf(g)) ? "Yes" : "", n === null ? "" : n ? "Coming" : "Not coming", n === null ? "" : String(n)]; });
+  // the mark at the start tells Excel that the letters are Unicode, so Urdu and Arabic names stay readable
+  return "\ufeff" + [["Name", "Phone", "Sent", "Reply", "People"], ...rows].map(r => r.map(cell).join(",")).join("\r\n") + "\r\n";
+}
+const sendGuestTable = action => deliver(new Blob([guestTable()], {type:"text/csv"}), (fileName("").trim() || "card") + " - guests.csv", action);
+function replySheet(){
+  stopQueue();
+  const s = guestList(), t = replyTotals();
+  const rows = guestsIn(s.names).filter(g => REPLY_FILTERS[replyFilter](replyOf(s, g))).map(g => {
+    const n = replyOf(s, g);
+    const pick = h("select", {onchange:() => { setReply(g, pick.value === "" ? null : +pick.value); replySheet(); }},
+      new Option("No reply", ""), new Option("Not coming", "0"), ...Array.from({length:MAX_PEOPLE}, (_, i) => new Option("Coming: " + (i + 1), i + 1)));
+    pick.value = n === null ? "" : String(n);
+    pick.setAttribute("aria-label", "Reply from " + g.name);
+    return h("div", {className:"guest"}, h("span", {dir:"auto", textContent:g.name}), h("small", {textContent:s.sent.includes(keyOf(g)) ? "✓ sent" : ""}), pick);
+  });
+  const list = h("div", {className:"guests"}, ...rows.length ? rows : [h("small", {textContent:"No guest here."})]);
+  const at = $("sheet").querySelector(".guests")?.scrollTop || 0;
+  sheet(h("h3", {textContent:"Replies"}),
+    h("p", {className:"next", id:"totals"}, h("b", {textContent:t.people + (t.people === 1 ? " person coming" : " people coming")}),
+      h("small", {textContent:`Coming: ${t.coming} · Not coming: ${t.no} · No reply: ${t.waiting}`})),
+    h("div", {className:"chips"}, ...Object.keys(REPLY_FILTERS).map(f => button(f, () => { replyFilter = f; replySheet(); }, {className:replyFilter === f ? "on" : ""}))),
+    list,
+    button("Save list for Excel (CSV)", () => sendGuestTable("save"), {className:"big"}),
+    button("Share list", () => sendGuestTable("share"), {className:"big"}),
+    button("Back to guests", guestSheet, {className:"big"}));
+  list.scrollTop = at;
+}
 const GUEST = "{name}";
 const hasGuestLine = list => list.some(l => l.type === "text" && l.text.includes(GUEST) || l.children && hasGuestLine(l.children));
 // A copy of the card with the guest's name written in. A long name is made smaller so that it fits.
@@ -2519,8 +2565,10 @@ function guestSheet(){
   const area = h("textarea", {dir:"auto", rows:5, value:saved.names, placeholder:"One guest on each line:\nName, 0300 1234567", oninput:() => { saveGuests({...guestList(), names:area.value}); list(); }});
   area.setAttribute("aria-label", "Guest names");
   const rows = h("div", {className:"guests"}), count = h("small", {});
+  const replies = button("Replies: who is coming", replySheet, {className:"big", id:"replies"});
   const list = () => {
     const sent = guestList().sent, all = guestsIn(area.value);
+    replies.hidden = !all.length;
     count.textContent = all.length ? `${all.length} guests · ${all.filter(g => g.phone).length} with numbers` : "";
     rows.replaceChildren(...all.map(g => h("div", {className:"guest"}, h("span", {dir:"auto", textContent:g.name}), h("small", {textContent:g.phone}),
       button(sent.includes(keyOf(g)) ? "✓ Again" : "Share", () => openGuest(g), {className:sent.includes(keyOf(g)) ? "done" : ""}))));
@@ -2554,6 +2602,7 @@ function guestSheet(){
       queueSheet();
     }, {className:"big go"}), rows);
   }
+  parts.push(replies);
   parts.push(button("Done", closeSheet, {className:"big"}));
   sheet(...parts);
   list();
