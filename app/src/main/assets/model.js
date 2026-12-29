@@ -181,6 +181,22 @@ function newProject(o = {}){
   return {name:"New Project", ratio:"9:16", res:720, fps:30, duration:8, bg:"gradient", bg1:"#2a0f1d", bg2:"#6e2440",
     particles:"none", particleColor:"#f2c76e", music:"", musicSpeed:1, vol:1, fadeIn:0, fadeOut:0, musicStart:0, marks:[], decor:"", event:0, opening:"none", openingText:"You're invited", place:"", rsvp:"", eventName:"", extra:[], layers:[], ...o};
 }
+/* ---------- fitting a card to another size ---------- */
+// Places move with the card; sizes change by one amount, so nothing is squashed, and going back to the
+// first size restores it. A frame that went round the whole card still does; a photo behind it still covers it.
+function fitLayers(p, from, to){
+  const [W1, H1] = stageSize({ratio:from}), [W2, H2] = stageSize({ratio:to});
+  const wide = W2 / W1, tall = H2 / H1, unit = (W, H) => Math.min(W / 720, H / 1280), size = unit(W2, H2) / unit(W1, H1);
+  const by = (pr, f) => { pr.v = +(pr.v * f).toFixed(4); for (const k of pr.k) k.v = +(k.v * f).toFixed(4); };
+  for (const L of p.layers) {
+    by(L.x, wide); by(L.y, tall);
+    if (L.type === "camera") continue;
+    const s = Math.abs(L.scale.v) || 1, full = (L.type === "shape" || L.type === "image") && L.w * s * Math.abs(L.sx.v) >= W1 * .85 && L.h * s * Math.abs(L.sy.v) >= H1 * .85;
+    if (!full) { by(L.scale, size); by(L.pvx, size); by(L.pvy, size); }
+    else if (L.type === "shape") { by(L.sx, wide); by(L.sy, tall); }
+    else by(L.scale, Math.max(wide, tall));
+  }
+}
 const TEMPLATES = {wedding:"Wedding", birthday:"Birthday", mehndi:"Mehndi", nikah:"Nikah (Urdu)", walima:"Walima (Urdu)", eid:"Eid Mubarak", aqiqah:"Aqiqah"};
 function template(kind){
   const look = {

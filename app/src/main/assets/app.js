@@ -217,6 +217,7 @@ function newProjectSheet(){
 }
 $("create").onclick = newProjectSheet;
 
+let fitOnResize = true;
 function settingsSheet(){
   pause();
   const form = h("div", {}, h("h3", {textContent:"Project settings"}));
@@ -252,7 +253,9 @@ function settingsSheet(){
     if (!text) return status("Fill in a name, date or location first.");
     closeSheet(); add("text", {name:"Program", text, size:30, color:P.particleColor});
   }, {className:"big", id:"addProgram"}));
-  choose(form, "Ratio", Object.keys(RATIOS), P.ratio, v => { P.ratio = v; done(); });
+  choose(form, "Ratio", Object.keys(RATIOS), P.ratio, v => { const old = P.ratio; P.ratio = v; if (fitOnResize) fitLayers(P, old, v); done(); });
+  const fit = h("input", {type:"checkbox", id:"fitLayers", checked:fitOnResize, onchange:() => fitOnResize = fit.checked});
+  field(form, "Fit layers to a new ratio", fit);
   choose(form, "Resolution", RESOLUTIONS.map(r => r + "p"), P.res + "p", v => { P.res = parseInt(v); done(); });
   choose(form, "Frame rate", RATES.map(r => r + " fps"), P.fps + " fps", v => { P.fps = parseInt(v); done(); });
   field(form, "Length (s)", h("input", {type:"number", min:1, max:60, value:P.duration, onchange:e => {
@@ -2490,6 +2493,17 @@ function replySheet(){
     button("Back to guests", guestSheet, {className:"big"}));
   list.scrollTop = at;
 }
+// The list was edited: a line that was only corrected takes its reply and marks along. That is assumed
+// when the number of guests is unchanged and the old name has left the list, at the same place.
+function carryNotes(before, after){
+  const was = guestsIn(before), now = guestsIn(after);
+  if (was.length !== now.length) return;
+  const old = new Set(was.map(keyOf)), kept = new Set(now.map(keyOf)), moved = new Map();
+  was.forEach((g, i) => { const a = keyOf(g), b = keyOf(now[i]); if (a !== b && !kept.has(a) && !old.has(b)) moved.set(a, b); });
+  if (!moved.size) return;
+  const s = guestList(), to = k => moved.get(k) || k;
+  saveGuests({...s, reply:Object.fromEntries(Object.entries(s.reply).map(([k, n]) => [to(k), n])), sent:s.sent.map(to), reminded:s.reminded.map(to)});
+}
 const GUEST = "{name}";
 const hasGuestLine = list => list.some(l => l.type === "text" && l.text.includes(GUEST) || l.children && hasGuestLine(l.children));
 // A copy of the card with the guest's name written in. A long name is made smaller so that it fits.
@@ -2591,6 +2605,17 @@ function guestSheet(){
   const saved = guestList();
   const area = h("textarea", {dir:"auto", rows:5, value:saved.names, placeholder:"One guest on each line:\nName, 0300 1234567", oninput:() => { saveGuests({...guestList(), names:area.value}); list(); }});
   area.setAttribute("aria-label", "Guest names");
+  // compared when the box is left, not at every letter
+  let settled = saved.names;
+  // The rows are not rebuilt here: leaving the box is often a tap on one of their buttons.
+  area.onchange = () => {
+    carryNotes(settled, area.value); settled = area.value;
+    const s = guestList();
+    guestsIn(area.value).forEach((g, i) => {
+      const b = rows.children[i]?.querySelector("button");
+      if (b) { b.textContent = wasSent(s, g) ? "✓ Again" : "Share"; b.className = wasSent(s, g) ? "done" : ""; }
+    });
+  };
   const rows = h("div", {className:"guests"}), count = h("small", {});
   const replies = button("Replies: who is coming", replySheet, {className:"big", id:"replies"});
   const list = () => {
@@ -2850,11 +2875,12 @@ async function restoreBackup(text){
       if (!/^[a-z0-9]{1,40}$/i.test(it.id)) throw new Error("id");
       const updated = +it.updated || 0;
       // work that is newer on this phone is never replaced by an older copy
-      if (have.has(it.id) && have.get(it.id) >= updated) { kept++; continue; }
+      const guests = () => { try { if (typeof it.guests === "string" && it.guests.length < 500000 && !localStorage.getItem("guests:" + it.id)) localStorage.setItem("guests:" + it.id, it.guests); } catch (e) {} };
+      if (have.has(it.id) && have.get(it.id) >= updated) { guests(); kept++; continue; }
       const clean = sanitize(it.project, it.assets);
       const thumb = typeof it.thumb === "string" && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(it.thumb) ? it.thumb : "";
       await putDraft({id:it.id, updated, template:it.template === true, project:clean.project, assets:clean.assets, thumb});
-      try { if (typeof it.guests === "string" && it.guests.length < 500000 && !localStorage.getItem("guests:" + it.id)) localStorage.setItem("guests:" + it.id, it.guests); } catch (e) {}
+      guests();
       added++;
     } catch (e) { bad++; }
   }
