@@ -66,6 +66,7 @@ public class WebSmokeTest {
             + "const d=g.getImageData(1,1,1,1).data;return d[1]>d[0]});"
             + "await step('tune',async()=>{addTune('festive');await wait(1500);const ok=!audio.paused&&audio.currentTime>0;pause();P.music='';return ok});"
             + "await step('replies',()=>{saveGuests({...guestList(),names:'Ali\\nSara'});setReply({name:'Ali',phone:''},3);replySheet();const ok=replyTotals().people===3&&guestTable().includes('Coming,3');closeSheet();return ok});"
+            + "await step('typing',async()=>{const t=P.layers.find(l=>l.type==='text');select(t.id);editWords();await wait(300);const ok=!!document.getElementById('typeFont')&&document.activeElement.id==='textWords';await document.fonts.load('32px \\\"MRM Italiana\\\"');const font=document.fonts.check('32px \\\"MRM Italiana\\\"');open_('');select('');return ok&&font});"
             + "await step('play',async()=>{P.opening='none';setTime(0);play();await wait(2500);const t=T;pause();return t>1});"
             + "await step('opening',async()=>{P.opening='envelope';setTime(0);play();await wait(600);const held=T;await wait(2500);const t=T;pause();return held===0&&t>0.5});"
             + "await step('video',async()=>{P.duration=3;for(const L of P.layers){L.end=Math.min(L.end,3);L.start=Math.min(L.start,2)}"
@@ -86,7 +87,7 @@ public class WebSmokeTest {
             String name = names.next();
             Log.i("ShrinkerTest", "app check " + name + " = " + out.get(name));
         }
-        for (String name : new String[]{"templates", "mrm", "tmrm", "storage", "backup", "tint", "tune", "replies", "play", "opening", "video"})
+        for (String name : new String[]{"templates", "mrm", "tmrm", "storage", "backup", "tint", "tune", "replies", "typing", "play", "opening", "video"})
             assertEquals(name, "true", String.valueOf(out.get(name)));
         assertEquals("page errors", "", out.getString("errors"));
         exportedVideoIsMp4(screen);

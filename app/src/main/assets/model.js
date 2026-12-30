@@ -2,7 +2,7 @@
 const MAX_MUSIC = 30 * 1024 * 1024, MAX_FILE = 80 * 1024 * 1024;
 const RATIOS = {"16:9":[16,9], "9:16":[9,16], "4:5":[4,5], "1:1":[1,1], "4:3":[4,3]};
 const RESOLUTIONS = [540, 720, 1080], RATES = [24, 30, 60];
-const FONTS = ["serif","sans-serif","cursive","monospace","fantasy","nastaliq","naskh","kufi"];
+const FONTS = ["serif","sans-serif","cursive","monospace","fantasy","italiana","gloock","baskerville","poiret","handwriting","erica","youngserif","nastaliq","naskh","kufi"];
 const ALIGNS = ["center","left","right"];
 const BLENDS = ["source-over","lighter","screen","multiply","overlay","darken","lighten","difference"];
 const SHAPES = ["circle","square","rounded","triangle","diamond","pentagon","hexagon","star","flower","heart","arrow","plus","ring","arc","pie","line","parallelogram","trapezoid"];
@@ -128,6 +128,7 @@ function addKey(p, t, v, curve = CURVES.Smooth){
 /* ---------- layers, presets, templates ---------- */
 function newLayer(type, extra = {}){
   const L = {id:uid(), type, name:type, hidden:false, start:0, end:8, text:"Your text", font:"serif", size:64, bold:false, italic:false, align:"center",
+    underline:false, strike:false, caps:false, spacing:0, leading:1, curve:0, boxOn:false, boxColor:"#000000", boxAlpha:.5, boxPad:20, boxRound:16,
     shape:"square", w:240, h:240, asset:"", fill:"solid", color:"#ffffff", color2:"#f2c76e", alpha:1, gtype:"linear", gx1:0, gy1:-.5, gx2:0, gy2:.5, speed:1, trimIn:0, vol:1, srcLen:0, cropX:0, cropY:0, cropW:1, cropH:1, wash:"#000000", washA:0, keepColours:false, morph:[], mids:[], mask:"none", media:"", tinted:false, links:[],
     stroke:0, strokeColor:"#f2c76e", cap:"round", join:"round", dash:"solid", strokeAlign:"center", startHead:"none", endHead:"none",
     shadow:12, shadowOn:false, shadowColor:"#000000", shadowAlpha:.8, shx:0, shy:6, flipX:false, flipY:false, blend:"source-over", fx:[]};
@@ -261,7 +262,7 @@ function shifted(c, main, accent){
 function eachColour(layers, fn){
   for (const L of layers) {
     if (L.type !== "group" && L.type !== "camera" && L.type !== "video") {
-      for (const key of ["color", "color2", "strokeColor"]) L[key] = fn(L[key], L, key);
+      for (const key of ["color", "color2", "strokeColor", "boxColor"]) L[key] = fn(L[key], L, key);
       for (const m of L.mids) m.c = fn(m.c, L, "mid");
       for (const k of L.colorKeys.k) k.v = fn(k.v, L, "key");
     }
@@ -276,7 +277,7 @@ function applyTheme(p, t){
   const count = new Map();
   const saw = c => { if (colourful(c)) count.set(c.toLowerCase(), (count.get(c.toLowerCase()) || 0) + 1); };
   saw(p.particleColor);
-  eachColour(p.layers, (c, L, key) => { if (key === "color" && L.fill !== "none" || key === "strokeColor" && L.stroke) saw(c); return c; });
+  eachColour(p.layers, (c, L, key) => { if (key === "color" && L.fill !== "none" || key === "strokeColor" && L.stroke || key === "boxColor" && L.boxOn) saw(c); return c; });
   const main = [...count].sort((x, y) => y[1] - x[1])[0]?.[0] ?? "#f2c76e";
   eachColour(p.layers, c => colourful(c) ? shifted(c, main, t.accent) : (lightness(c) > .5) !== oldLight ? t.ink : t.bg1);
   // the fixed colours inside elements (balloons, bunting, gift ribbon) follow this
@@ -352,6 +353,8 @@ function sanitize(s, rawAssets){
     const low = depth ? -60 : 0, end = num(l.end, low + .1, depth ? 60 : duration, duration);
     Object.assign(L, {name:str(l.name, 40, l.type), hidden:bool(l.hidden), end, start:num(l.start, low, end - .1, Math.max(low, 0)), text:str(l.text, 300),
       font:one(l.font, FONTS, "serif"), size:num(l.size, 10, 300, 64), bold:bool(l.bold), italic:bool(l.italic),
+      underline:bool(l.underline), strike:bool(l.strike), caps:bool(l.caps), spacing:num(l.spacing, -5, 40, 0), leading:num(l.leading, .7, 2.5, 1), curve:num(l.curve, -300, 300, 0),
+      boxOn:bool(l.boxOn), boxColor:color(l.boxColor, "#000000"), boxAlpha:num(l.boxAlpha, 0, 1, .5), boxPad:num(l.boxPad, 0, 80, 20), boxRound:num(l.boxRound, 0, 100, 16),
       shape:one(l.shape, [...SHAPES, ...OPEN_SHAPES, "path", ...Object.keys(ELEMENTS)], "square"), align:one(l.align, ALIGNS, "center"), w:num(l.w, 4, 2000, 240), h:num(l.h, 4, 2000, 240),
       asset:assets[l.asset]?.startsWith(l.type === "video" ? "data:video/" : "data:image/") ? l.asset : "",
       speed:num(l.speed, .1, 4, 1), trimIn:num(l.trimIn, 0, 3600, 0), vol:num(l.vol, 0, 1, 1), srcLen:num(l.srcLen, 0, 3600, 0),

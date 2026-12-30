@@ -109,19 +109,41 @@ function keyFrame(source, color, tolerance){
 }
 
 // Bundled Noto fonts, with the phone's own fonts as a fallback.
-const FONT_STACKS = {nastaliq:'"MRM Nastaliq", "Noto Nastaliq Urdu", serif', naskh:'"MRM Naskh", "Noto Naskh Arabic", serif', kufi:'"MRM Kufi", "Noto Kufi Arabic", sans-serif'};
+const FONT_STACKS = {nastaliq:'"MRM Nastaliq", "Noto Nastaliq Urdu", serif', naskh:'"MRM Naskh", "Noto Naskh Arabic", serif', kufi:'"MRM Kufi", "Noto Kufi Arabic", sans-serif',
+  // bundled decorative fonts (SIL Open Font License); their licences sit beside them
+  italiana:'"MRM Italiana", serif', gloock:'"MRM Gloock", serif', baskerville:'"MRM Baskerville", serif', poiret:'"MRM Poiret", sans-serif',
+  handwriting:'"MRM Handwriting", cursive', erica:'"MRM Erica", sans-serif', youngserif:'"MRM Young", serif'};
 const fontOf = L => `${L.italic ? "italic " : ""}${L.bold ? "bold " : ""}${L.size}px ${FONT_STACKS[L.font] || L.font}`;
-const lineHeight = L => L.size * (L.font === "nastaliq" ? 2.1 : L.font === "naskh" ? 1.7 : 1.35);
+const lineHeight = L => L.size * (L.font === "nastaliq" ? 2.1 : L.font === "naskh" ? 1.7 : 1.35) * L.leading;
 // A line reads right to left if its first letter belongs to a right-to-left script.
 const isRtl = s => /^[^\p{L}]*[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}]/u.test(s);
 // when the card being drawn counts down to
 let eventAt = 0;
 const measure = document.createElement("canvas").getContext("2d");
+// Letters that join each other: they are never spaced apart or set one by one.
+const JOINED = /[\p{Script=Arabic}\p{Script=Syriac}\p{Script=Nko}]/u;
+function setType(g, L, line){
+  g.font = fontOf(L);
+  if ("letterSpacing" in g) g.letterSpacing = (JOINED.test(line) ? 0 : L.spacing) + "px";
+}
+const shownText = L => { const t = countdownText(L.text, eventAt); return L.caps ? t.toUpperCase() : t; };
+// The lines of a text layer, the space they take and, for curved text, the circle they follow.
+function textLayout(L){
+  const lines = shownText(L).split("\n"), lh = lineHeight(L);
+  const widths = lines.map(s => { setType(measure, L, s); return measure.measureText(s).width; });
+  let w = Math.max(20, ...widths), h = lines.length * lh, arc = null;
+  if (Math.abs(L.curve) >= 5) {
+    // the widest line covers the chosen angle of the circle
+    const angle = Math.abs(L.curve) * Math.PI / 180, radius = w / angle, half = angle / 2;
+    arc = {radius, sign:Math.sign(L.curve), sag:radius * (1 - Math.cos(half))};
+    w = 2 * radius * (half > Math.PI / 2 ? 1 : Math.sin(half)) + L.size; h += arc.sag;
+  }
+  return {lines, widths, lh, w, h, arc};
+}
 function box(L){
   if (L.type !== "text") return [L.w, L.h];
-  measure.font = fontOf(L);
-  const lines = countdownText(L.text, eventAt).split("\n");
-  return [Math.max(20, ...lines.map(s => measure.measureText(s).width)), lines.length * lineHeight(L)];
+  const {w, h} = textLayout(L), pad = L.boxOn ? L.boxPad * 2 : 0;
+  return [w + pad, h + pad];
 }
 
 function shapePath(g, shape, w, h, path){
@@ -373,9 +395,15 @@ const onPicture = (M, x, y) => [M.a * x + M.c * y + M.e, M.b * x + M.d * y + M.f
 // Whole lines are drawn so the browser shapes and orders every script correctly.
 // Text Progress reveals them with a moving window, from the side where reading starts.
 function drawText(g, L, m, T, assets){
-  g.font = fontOf(L); g.textAlign = "left"; g.textBaseline = "middle";
-  const text = countdownText(L.text, eventAt);
-  const lines = text.split("\n"), lh = lineHeight(L), [w, h] = box(L), total = Array.from(text.replace(/\n/g, "")).length;
+  g.textAlign = "left"; g.textBaseline = "middle";
+  const {lines, widths, lh, w, h, arc} = textLayout(L), total = Array.from(lines.join("")).length;
+  if (L.boxOn) {
+    const [bw, bh] = box(L), was = g.globalAlpha;
+    g.globalAlpha = was * L.boxAlpha; g.fillStyle = decorColour(L.boxColor);
+    g.beginPath();
+    if (g.roundRect) g.roundRect(-bw / 2, -bh / 2, bw, bh, Math.min(L.boxRound, bw / 2, bh / 2)); else g.rect(-bw / 2, -bh / 2, bw, bh);
+    g.fill(); g.globalAlpha = was;
+  }
   const first = m.from * total, last = m.to * total;
   g.fillStyle = layerPaint(g, L, T, assets, w, h);
   const paint = (line, x, y) => {
@@ -384,6 +412,11 @@ function drawText(g, L, m, T, assets){
       g.strokeText(line, x, y);
     }
     if (L.fill !== "none") g.fillText(line, x, y);
+    if ((L.underline || L.strike) && L.fill !== "none") {
+      const width = g.measureText(line).width, thick = Math.max(1, L.size / 16);
+      if (L.underline) g.fillRect(x, y + L.size * (L.font === "nastaliq" ? .85 : .45), width, thick);
+      if (L.strike) g.fillRect(x, y, width, thick);
+    }
   };
   // Word by Word and Line by Line: every unit fades in and settles from `rise` below its place.
   const units = m.units, words = line => [...line.matchAll(/\S+/g)];
@@ -394,6 +427,31 @@ function drawText(g, L, m, T, assets){
     if (k <= 0) return;
     g.save(); g.globalAlpha *= k; g.translate(0, (1 - k) * (1 - k) * units.rise); draw(); g.restore();
   };
+  // Each letter (each word where letters join) is set and turned at its own place on the circle.
+  const curved = (line, width, y, rtl) => {
+    const joined = JOINED.test(line), parts = joined ? words(line).map(m => ({text:m[0], at:m.index})) : (() => { let at = 0; return Array.from(line, c => ({text:c, at:(at += c.length) - c.length})); })();
+    let word = 0, spaceBefore = true;
+    parts.forEach(part => {
+      const before = g.measureText(line.slice(0, part.at)).width, own = g.measureText(line.slice(0, part.at + part.text.length)).width - before;
+      const blank = !part.text.trim();
+      if (!blank && spaceBefore && !joined) word = shown++;
+      spaceBefore = blank;
+      if (blank) return;
+      const place = seen - Array.from(line).length + Array.from(line.slice(0, part.at)).length;
+      if (place < Math.floor(first) || place >= Math.ceil(last)) return;
+      const s = (rtl ? width - before - own : before) + own / 2 - width / 2, turn = s / arc.radius;
+      let k = 1;
+      if (units) k = clamp(units.p * count - (units.type === "lines" ? shown : joined ? shown++ : word), 0, 1);
+      if (k <= 0) return;
+      g.save();
+      g.globalAlpha *= k;
+      g.translate(arc.radius * Math.sin(turn), y + arc.sign * (arc.radius * (1 - Math.cos(turn)) - arc.sag / 2) + (units ? (1 - k) * (1 - k) * units.rise : 0));
+      g.rotate(arc.sign * turn);
+      paint(part.text, -own / 2, 0);
+      g.restore();
+    });
+    if (units?.type === "lines" && line.trim()) shown++;
+  };
   let seen = 0;
   lines.forEach((line, i) => {
     const length = Array.from(line).length;
@@ -401,8 +459,9 @@ function drawText(g, L, m, T, assets){
     seen += length;
     const rtl = isRtl(line);
     g.direction = rtl ? "rtl" : "ltr";
-    g.textAlign = "left";
-    const width = g.measureText(line).width, y = (i - (lines.length - 1) / 2) * lh;
+    setType(g, L, line);
+    const width = widths[i], y = (i - (lines.length - 1) / 2) * lh;
+    if (arc) return curved(line, width, y, rtl);
     const x = L.align === "left" ? -w / 2 : L.align === "right" ? w / 2 - width : -width / 2;
     g.save();
     if (a > 0 || b < 1) {
@@ -427,6 +486,7 @@ function drawText(g, L, m, T, assets){
     }
     g.restore();
   });
+  if ("letterSpacing" in g) g.letterSpacing = "0px";
 }
 
 // A group is drawn on its own canvas first, so that its opacity, blending and effects act on the whole.

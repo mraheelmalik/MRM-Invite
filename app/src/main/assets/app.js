@@ -552,18 +552,125 @@ function buttons(){
 }
 function refresh(){ loadMusic(); timeline(); renderDock(); buttons(); draw(); }
 
+/* ---------- text editing ---------- */
+const FONT_LABELS = {serif:"Classic", "sans-serif":"Plain", cursive:"Script", monospace:"Typewriter", fantasy:"Fancy", italiana:"Italiana", gloock:"Gloock", baskerville:"Baskerville",
+  poiret:"Art Deco", handwriting:"Handwritten", erica:"Bold Party", youngserif:"Young", nastaliq:"اردو نستعلیق", naskh:"عربی نسخ", kufi:"كوفي"};
+const QUICK_COLOURS = ["#ffffff","#000000","#f2c76e","#d4af37","#e4486b","#b3122f","#31f5ad","#1e7a4c","#3db6f2","#233a8b","#8a4bd6","#ff8a3d"];
+let textTab = "Words";
+function textPanel(el, L){
+  el.append(h("div", {className:"modes textTabs"}, ...["Words","Font","Style","Spacing","Box"].map(n => button(n, () => { textTab = n; renderDock(); }, {className:textTab === n ? "on" : ""}))));
+  const swatches = (key, apply) => el.append(h("div", {className:"quick"}, ...QUICK_COLOURS.map(c => {
+    const b = button("", act(() => apply(c)), {title:c, className:L[key].toLowerCase() === c ? "on" : ""}); b.style.background = c; return b;
+  }), button("…", () => colorSheet("Color", L[key], v => apply(v)), {title:"More colors", className:"more"})));
+  if (textTab === "Font") el.append(h("div", {className:"fonts"}, ...FONTS.map(f => {
+    const b = button(FONT_LABELS[f], act(() => L.font = f), {className:L.font === f ? "on" : "", title:f}); b.style.fontFamily = FONT_STACKS[f] || f; return b;
+  })));
+  if (textTab === "Style") {
+    slider(el, "Size", L.size, 10, 300, v => L.size = v);
+    // a tap on a color makes the letters plainly that color
+    el.append(h("small", {textContent:"Letter color"}));
+    swatches("color", c => { L.color = c; L.fill = "solid"; L.colorKeys.k = []; L.colorKeys.v = c; });
+    slider(el, "Outline", L.stroke, 0, 40, v => L.stroke = v);
+    if (L.stroke) swatches("strokeColor", c => L.strokeColor = c);
+    chips(el, [button("Shadow", act(() => L.shadowOn = !L.shadowOn), {className:L.shadowOn ? "on" : ""}),
+      button("Gradient and more", () => open_("Color & Fill")), button("Shadow settings", () => { borderTab = "Shadow"; open_("Border & Shadow"); })]);
+  }
+  if (textTab === "Spacing") {
+    slider(el, "Letters", L.spacing, -5, 40, v => L.spacing = v);
+    slider(el, "Lines %", Math.round(L.leading * 100), 70, 250, v => L.leading = v / 100);
+    slider(el, "Curve", L.curve, -300, 300, v => L.curve = v);
+    el.append(h("small", {textContent:"Curve bends the text into an arch (right) or a smile (left). Urdu and Arabic curve word by word and keep their letter spacing."}));
+  }
+  if (textTab === "Box") {
+    chips(el, [button("Background box", act(() => L.boxOn = !L.boxOn), {className:L.boxOn ? "on" : "", id:"boxOn"})]);
+    if (!L.boxOn) return;
+    swatches("boxColor", c => L.boxColor = c);
+    slider(el, "Opacity %", Math.round(L.boxAlpha * 100), 0, 100, v => L.boxAlpha = v / 100);
+    slider(el, "Padding", L.boxPad, 0, 80, v => L.boxPad = v);
+    slider(el, "Corners", L.boxRound, 0, 100, v => L.boxRound = v);
+  }
+}
+// The three ways of lining up, drawn as short lines.
+function iconLess(a, set, on){
+  const b = button("", act(set), {className:"lines " + a + (on ? " on" : ""), title:"Align " + a});
+  b.setAttribute("aria-label", "Align " + a);
+  b.append(h("i"), h("i"), h("i"));
+  return b;
+}
+function editWords(){ textTab = "Words"; open_("Edit"); }
+const isTyping = L => !!L && !multi && dock === "Edit" && L.type === "text" && textTab === "Words";
+let typePop = "";
+const SIZES = [24, 32, 40, 48, 64, 80, 96, 128, 160, 220];
+// a button that leaves the keyboard open
+function typeTool(label, onclick, props = {}){
+  return button(label, onclick, {onpointerdown:e => e.preventDefault(), ...props});
+}
+const popTo = name => () => { typePop = typePop === name ? "" : name; renderDock(); };
+function typeBar(L){
+  const align = iconLess(L.align, () => L.align = ALIGNS[(ALIGNS.indexOf(L.align) + 1) % ALIGNS.length], false);
+  align.classList.add("alignNext");
+  const font = typeTool(FONT_LABELS[L.font] + " ▾", popTo("font"), {id:"typeFont", className:typePop === "font" ? "on" : ""});
+  font.style.fontFamily = FONT_STACKS[L.font] || L.font;
+  const colour = typeTool("", popTo("color"), {id:"typeColor", title:"Text color"});
+  colour.style.background = L.color; colour.setAttribute("aria-label", "Text color");
+  for (const b of [align]) b.onpointerdown = e => e.preventDefault();
+  return [align, font, typeTool(Math.round(L.size) + "pt ▾", popTo("size"), {id:"typeSize", className:typePop === "size" ? "on" : ""}), colour,
+    typeTool("✓", () => open_(""), {id:"typeDone", title:"Done"})];
+}
+// The box keeps its place while the rest is drawn again, so the keyboard stays where it is.
+function typePanel(box_, L){
+  let area = $("textWords");
+  const fresh = !area || area.dataset.id !== L.id;
+  if (fresh) {
+    typePop = "";
+    area = h("textarea", {dir:"auto", rows:2, maxLength:300, id:"textWords", placeholder:"Enter your text here."});
+    area.dataset.id = L.id;
+    area.setAttribute("aria-label", "Text");
+    box_.replaceChildren(area);
+  }
+  for (const c of [...box_.children]) if (c !== area) c.remove();
+  area.oninput = () => { L.text = area.value; draw(); };
+  area.onchange = () => { commit(); timeline(); };
+  if (area.value !== L.text) area.value = L.text;
+  const flip = (label, key, title, style = "") => { const b = typeTool(label, act(() => L[key] = !L[key]), {className:L[key] ? "on" : "", title}); b.style.cssText = style; return b; };
+  area.before(h("div", {className:"typeTools"}, flip("B", "bold", "Bold", "font-weight:900"), flip("I", "italic", "Italic", "font-style:italic"),
+    flip("U", "underline", "Underline", "text-decoration:underline"), flip("S", "strike", "Strikethrough", "text-decoration:line-through"), flip("AA", "caps", "Capital letters"),
+    typeTool("More ▸", () => { textTab = "Style"; typePop = ""; renderDock(); }, {id:"typeMore"})));
+  if (typePop) {
+    const pop = h("div", {id:"typePop", onpointerdown:e => { if (e.target.type !== "range") e.preventDefault(); }});
+    if (typePop === "font") pop.append(h("div", {className:"fonts"}, ...FONTS.map(f => {
+      const b = typeTool(FONT_LABELS[f], act(() => { L.font = f; typePop = ""; }), {className:L.font === f ? "on" : "", title:f}); b.style.fontFamily = FONT_STACKS[f] || f; return b;
+    })));
+    if (typePop === "size") {
+      slider(pop, "Size", L.size, 10, 300, v => L.size = v);
+      chips(pop, SIZES.map(n => typeTool(String(n), act(() => { L.size = n; typePop = ""; }), {className:L.size === n ? "on" : ""})));
+    }
+    if (typePop === "color") {
+      pop.append(h("div", {className:"quick"}, ...QUICK_COLOURS.map(c => {
+        const b = typeTool("", act(() => { L.color = c; L.fill = "solid"; L.colorKeys.k = []; L.colorKeys.v = c; }), {title:c, className:L.color.toLowerCase() === c ? "on" : ""}); b.style.background = c; return b;
+      }), button("…", () => colorSheet("Color", L.color, v => { L.color = v; L.fill = "solid"; L.colorKeys.k = []; L.colorKeys.v = v; }), {title:"More colors", className:"more"})));
+    }
+    box_.prepend(pop);
+  }
+  if (fresh) { area.focus(); if (PLACEHOLDERS.includes(L.text)) area.select(); else area.setSelectionRange(area.value.length, area.value.length); }
+}
+
 function renderDock(){
   const box_ = $("dock"), L = layer(), scroll = $("dockBody")?.scrollTop || 0;
   if (dock !== "add" && !L) dock = "";
   box_.hidden = !dock && !L;
-  box_.classList.toggle("panel", !!(L && dock && dock !== "add"));
+  const typing = isTyping(L);
+  box_.classList.toggle("panel", !!(L && dock && dock !== "add" && !typing));
+  box_.classList.toggle("typing", typing);
+  $("editor").classList.toggle("typing", typing);
   box_.classList.toggle("adding", dock === "add");
   box_.classList.toggle("multi", !!multi);
   $("fab").hidden = !!(dock || L || multi);
   layerBar(L);
-  box_.replaceChildren();
+  if (!typing) box_.replaceChildren();
   props = [];
-  if (multi) { box_.hidden = false; multiTools(box_); }
+  if (typing) typePanel(box_, L);
+  else if (multi) { box_.hidden = false; multiTools(box_); }
   else if (dock === "add") addPanel(box_);
   else if (L && !dock) layerTools(box_, L);
   else if (L && dock === "Edit Points") pointsView(box_, L);
@@ -590,6 +697,7 @@ function layerBar(L){
   $("projectBar").hidden = !!(L || multi); $("layerBar").hidden = !(L || multi);
   if (multi) return multiBar();
   if (!L) return projectBar();
+  if (isTyping(L)) return $("layerBar").replaceChildren(...typeBar(L));
   const i = P.layers.indexOf(L), back = dock && dock !== "add";
   const swapWith = j => act(() => { if (P.layers[j]) [P.layers[i], P.layers[j]] = [P.layers[j], P.layers[i]]; });
   const title = back ? h("b", {textContent:dock}) : h("input", {value:L.name, maxLength:40, onchange:e => act(() => L.name = e.target.value.trim() || L.type)()});
@@ -662,6 +770,7 @@ function pasteLayer(){
   })();
 }
 // Everything about how a layer looks, but not what it is, where it is or when.
+const TEXT_STYLE = ["font","size","bold","italic","underline","strike","caps","spacing","leading","curve","align","boxOn","boxColor","boxAlpha","boxPad","boxRound"];
 const STYLE = ["fill","color","color2","alpha","gtype","gx1","gy1","gx2","gy2","mids","media","stroke","strokeColor","cap","join","dash","strokeAlign",
   "startHead","endHead","shadow","shadowOn","shadowColor","shadowAlpha","shx","shy","blend","fx","colorKeys"];
 function pasteStyle(L){
@@ -670,6 +779,7 @@ function pasteStyle(L){
   Object.assign(assets, layerClip.assets);
   for (const key of STYLE) L[key] = from[key];
   if (L.type === "image") L.tinted = from.tinted;
+  if (L.type === "text" && from.type === "text") for (const key of TEXT_STYLE) L[key] = from[key];
   L.fx = L.fx.filter(f => !EFFECTS[f.type].only || EFFECTS[f.type].only === L.type);
 }
 function layerTools(parent, L){
@@ -692,7 +802,7 @@ function layerTools(parent, L){
     tool("blend", "Blending & Opacity", () => open_("Blending & Opacity")));
   row("more",
     tool("move", "Move & Transform", () => open_("Move & Transform")),
-    L.type === "group" ? tool("ungroup", "Ungroup", act(() => ungroup(L))) : L.shape === "path" ? tool("pen", "Edit Points", () => editPoints(L)) : tool("edit", L.type === "text" ? "Edit Text" : "Size & Shape", () => open_("Edit")),
+    L.type === "group" ? tool("ungroup", "Ungroup", act(() => ungroup(L))) : L.shape === "path" ? tool("pen", "Edit Points", () => editPoints(L)) : tool("edit", L.type === "text" ? "Edit Text" : "Size & Shape", () => L.type === "text" ? editWords() : open_("Edit")),
     tool("star", "Presets", () => open_("Presets")),
     tool("fx", "Effects", () => open_("Effects")));
 }
@@ -1653,11 +1763,7 @@ const panels = {
   },
   "Edit"(el, L){
     if (L.type === "text") {
-      field(el, "Text", h("textarea", {dir:"auto", rows:3, value:L.text, maxLength:300, oninput:e => { L.text = e.target.value; draw(); }, onchange:() => { commit(); timeline(); }}));
-      choose(el, "Font", FONTS, L.font, v => act(() => L.font = v)());
-      slider(el, "Size", L.size, 10, 300, v => L.size = v);
-      chips(el, ALIGNS.map(a => button(a, act(() => L.align = a), {className:L.align === a ? "on" : ""})));
-      chips(el, [button("Bold", act(() => L.bold = !L.bold), {className:L.bold ? "on" : ""}), button("Italic", act(() => L.italic = !L.italic), {className:L.italic ? "on" : ""})]);
+      textPanel(el, L);
     } else {
       if (L.type === "shape" && L.shape !== "path") choose(el, "Shape", [...SHAPES, ...OPEN_SHAPES, ...Object.keys(ELEMENTS)], L.shape, v => act(() => L.shape = v)());
       if (L.type === "shape" && !ELEMENTS[L.shape]) el.append(button("Edit Points", () => editPoints(L), {className:"addfx"}));
@@ -1887,7 +1993,7 @@ function addPanel(parent){
     ...Object.entries(TUNES).map(([key, t]) => button("♪ " + t.name, () => addTune(key), {className:"tune"})));
   if (tab === "Text") grid.append(button("Countdown", countdownSheet, {id:"countdownButton"}));
   if (tab === "Text") for (const [label, extra] of [["Heading",{size:80,bold:true}], ["Body",{size:36}], ["Script",{size:64,font:"cursive"}], ["Urdu",{size:56,font:"nastaliq",text:"اپنا متن لکھیں"}], ["Arabic",{size:56,font:"naskh",text:"اكتب النص هنا"}]])
-    grid.append(button(label, () => { add("text", {name:label, ...extra}); open_("Edit"); }));
+    grid.append(button(label, () => { add("text", {name:label, ...extra}); editWords(); }));
   if (tab === "Template") for (const [kind, label] of Object.entries(TEMPLATES))
     grid.append(button(label, act(() => {
       const t = template(kind);
@@ -1970,7 +2076,18 @@ card.onpointerdown = e => {
       return;
     }
   }
-  if (!pointers.size) { const L = hit(e); if (L && L.id !== sel) select(L.id); }
+  if (!pointers.size) {
+    // a second quick tap on a text opens its words; the first tap may have moved the preview, so the place on the screen counts
+    const now = Date.now(), held = layer();
+    if (held?.type === "text" && tapped.id === held.id && now - tapped.at < 400 && Math.hypot(e.clientX - tapped.x, e.clientY - tapped.y) < 30) { tapped = {id:"", at:0};
+      // open when the finger lifts: only then may the keyboard come up, and nothing takes the focus back
+      e.preventDefault();
+      card.onpointerup = card.onpointercancel = up => { card.onpointerup = card.onpointercancel = drop_; if (up.type === "pointerup") editWords(); };
+      return;
+    }
+    const L = hit(e); if (L && L.id !== sel) select(L.id);
+    tapped = {id:L?.id || "", at:now, x:e.clientX, y:e.clientY};
+  }
   pointers.set(e.pointerId, point(e)); beginGesture();
 };
 /* ---------- guides: a dragged layer settles on the middle and edges of the card and of other layers ---------- */
@@ -2001,6 +2118,7 @@ function drawGuides(){
   for (const {axis, at} of guides) { g.beginPath(); if (axis === 0) { g.moveTo(at, -H / 2); g.lineTo(at, H / 2); } else { g.moveTo(-W / 2, at); g.lineTo(W / 2, at); } g.stroke(); }
   g.restore();
 }
+let tapped = {id:"", at:0};
 const drag_ = card.onpointermove = e => {
   if (!pointers.has(e.pointerId)) return;
   pointers.set(e.pointerId, point(e));
@@ -2964,5 +3082,6 @@ onresize = draw;
 if (document.fonts) {
   document.fonts.onloadingdone = () => draw();
   for (const f of ["Nastaliq","Naskh","Kufi"]) document.fonts.load(`32px "MRM ${f}"`, "ا").catch(() => {});
+  for (const f of ["Italiana","Gloock","Baskerville","Poiret","Handwriting","Erica","Young"]) document.fonts.load(`32px "MRM ${f}"`).catch(() => {});
 }
 goHome().then(checkIncoming);
